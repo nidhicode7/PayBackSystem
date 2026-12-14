@@ -1,0 +1,231 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>ConversationServiceImpl.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">Employee Expense Reimbursement System</a> &gt; <a href="index.source.html" class="el_package">in.dicepay.reimbursement.service</a> &gt; <span class="el_source">ConversationServiceImpl.java</span></div><h1>ConversationServiceImpl.java</h1><pre class="source lang-java linenums">package in.dicepay.reimbursement.service;
+
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import in.dicepay.reimbursement.common.BadRequestException;
+import in.dicepay.reimbursement.common.ResourceNotFoundException;
+import in.dicepay.reimbursement.dto.MessageResponseDTO;
+import in.dicepay.reimbursement.dto.SendMessageRequestDTO;
+import in.dicepay.reimbursement.enums.UserRole;
+import in.dicepay.reimbursement.mapper.ConversationMapper;
+import in.dicepay.reimbursement.model.Conversation;
+import in.dicepay.reimbursement.model.ExpenseClaim;
+import in.dicepay.reimbursement.model.Message;
+import in.dicepay.reimbursement.model.User;
+import in.dicepay.reimbursement.repository.ConversationRepository;
+import in.dicepay.reimbursement.repository.ExpenseClaimRepository;
+import in.dicepay.reimbursement.repository.MessageRepository;
+import in.dicepay.reimbursement.repository.UserRepository;
+import lombok.extern.slf4j.Slf4j;
+
+/**
+ * Implementation of {@link ConversationService} containing business logic
+ * for conversation and messaging operations.
+ *
+ * &lt;ul&gt;
+ *   &lt;li&gt;&lt;b&gt;Constructor injection&lt;/b&gt; — all dependencies are final and injected
+ *       via Lombok {@code @RequiredArgsConstructor}.&lt;/li&gt;
+ *   &lt;li&gt;&lt;b&gt;Structured logging&lt;/b&gt; — logs key operations for traceability.&lt;/li&gt;
+ *   &lt;li&gt;&lt;b&gt;Transactional boundaries&lt;/b&gt; — write operations are wrapped in
+ *       {@code @Transactional} to ensure atomicity.&lt;/li&gt;
+ *   &lt;li&gt;&lt;b&gt;Conversation upsert&lt;/b&gt; — finds an existing conversation or creates
+ *       a new one before persisting the message, ensuring no duplicate
+ *       conversations between the same participants for the same claim.&lt;/li&gt;
+ * &lt;/ul&gt;
+ */
+<span class="fc" id="L41">@Slf4j</span>
+@Service
+@SuppressWarnings(&quot;null&quot;)
+public class ConversationServiceImpl implements ConversationService {
+
+    private final ConversationRepository conversationRepository;
+    private final MessageRepository messageRepository;
+    private final UserRepository userRepository;
+    private final ExpenseClaimRepository expenseClaimRepository;
+    private final ConversationMapper conversationMapper;
+
+    public ConversationServiceImpl(ConversationRepository conversationRepository,
+                                   MessageRepository messageRepository,
+                                   UserRepository userRepository,
+                                   ExpenseClaimRepository expenseClaimRepository,
+<span class="fc" id="L56">                                   ConversationMapper conversationMapper) {</span>
+<span class="fc" id="L57">        this.conversationRepository = conversationRepository;</span>
+<span class="fc" id="L58">        this.messageRepository = messageRepository;</span>
+<span class="fc" id="L59">        this.userRepository = userRepository;</span>
+<span class="fc" id="L60">        this.expenseClaimRepository = expenseClaimRepository;</span>
+<span class="fc" id="L61">        this.conversationMapper = conversationMapper;</span>
+<span class="fc" id="L62">    }</span>
+
+    /**
+     * {@inheritDoc}
+     *
+     * &lt;p&gt;&lt;b&gt;Logic flow:&lt;/b&gt;&lt;/p&gt;
+     * &lt;ol&gt;
+     *   &lt;li&gt;Load sender and recipient users from the DB; fail if either does not exist.&lt;/li&gt;
+     *   &lt;li&gt;Determine which user is the employee and which is the admin.
+     *       Exactly one of each role is required.&lt;/li&gt;
+     *   &lt;li&gt;If a {@code claimId} is provided, verify the claim exists.&lt;/li&gt;
+     *   &lt;li&gt;Find an existing conversation between the employee and admin
+     *       (scoped to the claim if provided); create one if none exists.&lt;/li&gt;
+     *   &lt;li&gt;Persist the message linked to the conversation and sender.&lt;/li&gt;
+     * &lt;/ol&gt;
+     */
+    @Override
+    @Transactional
+    public MessageResponseDTO sendMessage(UUID senderId, SendMessageRequestDTO request) {
+<span class="fc" id="L81">        log.info(&quot;Sending message from user [{}] to user [{}], claimId=[{}]&quot;,</span>
+<span class="fc" id="L82">                senderId, request.getRecipientId(), request.getClaimId());</span>
+
+        // 1. Load sender
+<span class="fc" id="L85">        User sender = findUserOrAdmin(senderId);</span>
+
+        // 2. Resolve recipient — auto-resolve admin if recipientId is null and sender is EMPLOYEE
+<span class="fc" id="L88">        User recipient = null;</span>
+<span class="fc bfc" id="L89" title="All 2 branches covered.">        if (request.getRecipientId() != null) {</span>
+<span class="fc bfc" id="L90" title="All 2 branches covered.">            if (senderId.equals(request.getRecipientId())) {</span>
+<span class="fc" id="L91">                throw new BadRequestException(&quot;Cannot send a message to yourself&quot;);</span>
+            }
+<span class="fc" id="L93">            recipient = findUserOrAdmin(request.getRecipientId());</span>
+        }
+
+        // 3. Resolve employee and admin roles
+        User employee;
+<span class="fc" id="L98">        User admin = null;</span>
+
+<span class="fc" id="L100">        UserRole senderRole = sender.getRole();</span>
+<span class="fc bfc" id="L101" title="All 2 branches covered.">        if (senderRole == null) {</span>
+<span class="fc" id="L102">            throw new BadRequestException(&quot;Cannot determine role for sender&quot;);</span>
+        }
+
+<span class="fc bfc" id="L105" title="All 2 branches covered.">        if (senderRole == UserRole.EMPLOYEE) {</span>
+<span class="fc" id="L106">            employee = sender;</span>
+<span class="fc bfc" id="L107" title="All 2 branches covered.">            if (recipient != null) {</span>
+<span class="fc bfc" id="L108" title="All 2 branches covered.">                if (recipient.getRole() != UserRole.ADMIN) {</span>
+<span class="fc" id="L109">                    throw new BadRequestException(</span>
+                            &quot;A conversation requires exactly one EMPLOYEE and one ADMIN participant&quot;);
+                }
+<span class="fc" id="L112">                admin = recipient;</span>
+            }
+            // admin stays null when no recipientId was provided — conversation created without admin
+<span class="pc bpc" id="L115" title="1 of 2 branches missed.">        } else if (senderRole == UserRole.ADMIN) {</span>
+<span class="fc" id="L116">            admin = sender;</span>
+<span class="fc bfc" id="L117" title="All 4 branches covered.">            if (recipient == null || recipient.getRole() != UserRole.EMPLOYEE) {</span>
+<span class="fc" id="L118">                throw new BadRequestException(</span>
+                        &quot;Admin must specify a valid employee as the recipient&quot;);
+            }
+<span class="fc" id="L121">            employee = recipient;</span>
+        } else {
+<span class="nc" id="L123">            throw new BadRequestException(</span>
+                    &quot;A conversation requires exactly one EMPLOYEE and one ADMIN participant&quot;);
+        }
+
+        // 4. Load the claim
+<span class="fc" id="L128">        ExpenseClaim claim = expenseClaimRepository.findById(request.getClaimId())</span>
+<span class="fc" id="L129">                .orElseThrow(() -&gt; new ResourceNotFoundException(&quot;ExpenseClaim&quot;, request.getClaimId()));</span>
+
+        // 5. Find or create the conversation
+<span class="fc" id="L132">        Conversation conversation = findOrCreateConversation(employee, admin, claim);</span>
+
+        // 6. Create and persist the message
+<span class="fc" id="L135">        Message message = Message.builder()</span>
+<span class="fc" id="L136">                .conversation(conversation)</span>
+<span class="fc" id="L137">                .sender(sender)</span>
+<span class="fc" id="L138">                .message(request.getMessage())</span>
+<span class="fc" id="L139">                .build();</span>
+
+<span class="fc" id="L141">        Message saved = messageRepository.save(message);</span>
+<span class="fc" id="L142">        log.info(&quot;Message [{}] persisted in conversation [{}]&quot;, saved.getId(), conversation.getId());</span>
+
+<span class="fc" id="L144">        return conversationMapper.toMessageResponseDTO(saved);</span>
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    @Transactional(readOnly = true)
+    public List&lt;MessageResponseDTO&gt; getMessagesByClaimId(UUID claimId) {
+<span class="fc" id="L153">        log.info(&quot;Fetching conversation messages for claimId=[{}]&quot;, claimId);</span>
+
+        // Verify the claim exists
+<span class="fc" id="L156">        expenseClaimRepository.findById(claimId)</span>
+<span class="fc" id="L157">                .orElseThrow(() -&gt; new ResourceNotFoundException(&quot;ExpenseClaim&quot;, claimId));</span>
+
+<span class="fc" id="L159">        List&lt;Message&gt; messages = messageRepository.findAllByClaimIdOrderByCreatedAtAsc(claimId);</span>
+<span class="fc" id="L160">        log.debug(&quot;Found {} messages for claimId=[{}]&quot;, messages.size(), claimId);</span>
+
+<span class="fc" id="L162">        return messages.stream()</span>
+<span class="fc" id="L163">                .map(conversationMapper::toMessageResponseDTO)</span>
+<span class="fc" id="L164">                .toList();</span>
+    }
+
+    // ----------------------------------------------------------------
+    // Internal helpers
+    // ----------------------------------------------------------------
+
+    /**
+     * Finds an existing conversation between the employee and admin
+     * (optionally scoped to a claim), or creates a new one.
+     */
+    /**
+     * Resolves a user by ID. Falls back to looking up by the deterministic admin UUID
+     * in the database (the admin is seeded at startup by DatabaseInitializer).
+     */
+    private User findUserOrAdmin(UUID userId) {
+<span class="fc" id="L180">        return userRepository.findById(userId)</span>
+<span class="fc" id="L181">                .orElseThrow(() -&gt; {</span>
+<span class="fc" id="L182">                    log.warn(&quot;User not found in DB: {}&quot;, userId);</span>
+<span class="fc" id="L183">                    return new ResourceNotFoundException(&quot;User&quot;, userId);</span>
+                });
+    }
+
+    private Conversation findOrCreateConversation(User employee, User admin, ExpenseClaim claim) {
+        Optional&lt;Conversation&gt; existing;
+
+<span class="fc bfc" id="L190" title="All 2 branches covered.">        if (claim != null) {</span>
+            // First, try to find any existing conversation for this employee + claim
+            // (regardless of admin — covers the case where admin was null initially)
+<span class="fc" id="L193">            existing = conversationRepository</span>
+<span class="fc" id="L194">                    .findByEmployeeIdAndClaimId(employee.getId(), claim.getId());</span>
+
+            // If an existing conversation is found and admin is now known, update the conversation
+<span class="pc bpc" id="L197" title="1 of 6 branches missed.">            if (existing.isPresent() &amp;&amp; admin != null &amp;&amp; existing.get().getAdmin() == null) {</span>
+<span class="fc" id="L198">                existing.get().setAdmin(admin);</span>
+<span class="fc" id="L199">                conversationRepository.save(existing.get());</span>
+<span class="fc" id="L200">                log.info(&quot;Updated conversation [{}] with admin [{}]&quot;, existing.get().getId(), admin.getId());</span>
+            }
+        } else {
+<span class="fc bfc" id="L203" title="All 2 branches covered.">            if (admin != null) {</span>
+<span class="fc" id="L204">                existing = conversationRepository</span>
+<span class="fc" id="L205">                        .findByEmployeeIdAndAdminIdAndClaimIsNull(employee.getId(), admin.getId());</span>
+            } else {
+<span class="fc" id="L207">                existing = Optional.empty();</span>
+            }
+        }
+
+<span class="fc bfc" id="L211" title="All 2 branches covered.">        if (existing.isPresent()) {</span>
+<span class="fc" id="L212">            log.debug(&quot;Found existing conversation [{}]&quot;, existing.get().getId());</span>
+<span class="fc" id="L213">            return existing.get();</span>
+        }
+
+<span class="fc" id="L216">        Conversation newConversation = Conversation.builder()</span>
+<span class="fc" id="L217">                .employee(employee)</span>
+<span class="fc" id="L218">                .admin(admin)</span>
+<span class="fc" id="L219">                .claim(claim)</span>
+<span class="fc" id="L220">                .build();</span>
+
+<span class="fc" id="L222">        Conversation saved = conversationRepository.save(newConversation);</span>
+<span class="fc" id="L223">        log.info(&quot;Created new conversation [{}] between employee [{}] and admin [{}], claimId=[{}]&quot;,</span>
+<span class="fc" id="L224">                saved.getId(), employee.getId(),</span>
+<span class="fc bfc" id="L225" title="All 2 branches covered.">                admin != null ? admin.getId() : &quot;none&quot;,</span>
+<span class="fc bfc" id="L226" title="All 2 branches covered.">                claim != null ? claim.getId() : &quot;none&quot;);</span>
+
+<span class="fc" id="L228">        return saved;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.11.202310140853</span></div></body></html>

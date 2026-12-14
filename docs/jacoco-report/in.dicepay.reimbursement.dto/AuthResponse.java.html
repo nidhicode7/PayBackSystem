@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>AuthResponse.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">Employee Expense Reimbursement System</a> &gt; <a href="index.source.html" class="el_package">in.dicepay.reimbursement.dto</a> &gt; <span class="el_source">AuthResponse.java</span></div><h1>AuthResponse.java</h1><pre class="source lang-java linenums">package in.dicepay.reimbursement.dto;
+
+import java.util.Objects;
+import java.util.UUID;
+
+/**
+ * Internal DTO for authentication response.
+ * Used between AuthService and AuthController.
+ *
+ * &lt;p&gt;Contains both access token and refresh token. The controller
+ * decides what goes in the response body (access token) vs.
+ * the HttpOnly cookie (refresh token).&lt;/p&gt;
+ * @author Nidhishaa
+ */
+public class AuthResponse {
+    private String token;
+    private String refreshToken;
+    private String email;
+    private String role;
+    private String name;
+    private UUID userId;
+    private String message;
+
+<span class="fc" id="L24">    public AuthResponse() {}</span>
+
+    public AuthResponse(String token, String refreshToken, String email, String role,
+<span class="fc" id="L27">                        String name, UUID userId, String message) {</span>
+<span class="fc" id="L28">        this.token = token;</span>
+<span class="fc" id="L29">        this.refreshToken = refreshToken;</span>
+<span class="fc" id="L30">        this.email = email;</span>
+<span class="fc" id="L31">        this.role = role;</span>
+<span class="fc" id="L32">        this.name = name;</span>
+<span class="fc" id="L33">        this.userId = userId;</span>
+<span class="fc" id="L34">        this.message = message;</span>
+<span class="fc" id="L35">    }</span>
+
+<span class="fc" id="L37">    public String getToken() { return token; }</span>
+<span class="fc" id="L38">    public void setToken(String token) { this.token = token; }</span>
+
+<span class="fc" id="L40">    public String getRefreshToken() { return refreshToken; }</span>
+<span class="fc" id="L41">    public void setRefreshToken(String refreshToken) { this.refreshToken = refreshToken; }</span>
+
+<span class="fc" id="L43">    public String getEmail() { return email; }</span>
+<span class="fc" id="L44">    public void setEmail(String email) { this.email = email; }</span>
+
+<span class="fc" id="L46">    public String getRole() { return role; }</span>
+<span class="fc" id="L47">    public void setRole(String role) { this.role = role; }</span>
+
+<span class="fc" id="L49">    public String getName() { return name; }</span>
+<span class="fc" id="L50">    public void setName(String name) { this.name = name; }</span>
+
+<span class="fc" id="L52">    public UUID getUserId() { return userId; }</span>
+<span class="fc" id="L53">    public void setUserId(UUID userId) { this.userId = userId; }</span>
+
+<span class="fc" id="L55">    public String getMessage() { return message; }</span>
+<span class="fc" id="L56">    public void setMessage(String message) { this.message = message; }</span>
+
+    // Builder helper
+<span class="fc" id="L59">    public static Builder builder() { return new Builder(); }</span>
+<span class="fc" id="L60">    public static class Builder {</span>
+        private String token;
+        private String refreshToken;
+        private String email;
+        private String role;
+        private String name;
+        private UUID userId;
+        private String message;
+
+<span class="fc" id="L69">        public Builder token(String token) { this.token = token; return this; }</span>
+<span class="fc" id="L70">        public Builder refreshToken(String refreshToken) { this.refreshToken = refreshToken; return this; }</span>
+<span class="fc" id="L71">        public Builder email(String email) { this.email = email; return this; }</span>
+<span class="fc" id="L72">        public Builder role(String role) { this.role = role; return this; }</span>
+<span class="fc" id="L73">        public Builder name(String name) { this.name = name; return this; }</span>
+<span class="fc" id="L74">        public Builder userId(UUID userId) { this.userId = userId; return this; }</span>
+<span class="fc" id="L75">        public Builder message(String message) { this.message = message; return this; }</span>
+        public AuthResponse build() {
+<span class="fc" id="L77">            return new AuthResponse(token, refreshToken, email, role, name, userId, message);</span>
+        }
+    }
+
+    @Override
+    public boolean equals(Object o) {
+<span class="fc bfc" id="L83" title="All 2 branches covered.">        if (this == o) return true;</span>
+<span class="fc bfc" id="L84" title="All 2 branches covered.">        if (!(o instanceof AuthResponse)) return false;</span>
+<span class="fc" id="L85">        AuthResponse that = (AuthResponse) o;</span>
+<span class="pc bpc" id="L86" title="1 of 4 branches missed.">        return Objects.equals(token, that.token) &amp;&amp; Objects.equals(email, that.email);</span>
+    }
+
+    @Override
+    public int hashCode() {
+<span class="fc" id="L91">        return Objects.hash(token, email);</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.11.202310140853</span></div></body></html>

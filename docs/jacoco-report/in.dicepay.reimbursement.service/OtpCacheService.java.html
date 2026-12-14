@@ -1,0 +1,173 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>OtpCacheService.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">Employee Expense Reimbursement System</a> &gt; <a href="index.source.html" class="el_package">in.dicepay.reimbursement.service</a> &gt; <span class="el_source">OtpCacheService.java</span></div><h1>OtpCacheService.java</h1><pre class="source lang-java linenums">package in.dicepay.reimbursement.service;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+
+import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * Thread-safe, in-memory cache service for storing OTPs with expiry times.
+ * Stores OTP details for users during 2FA verification.
+ *
+ * &lt;p&gt;Uses {@link ConcurrentHashMap} for thread-safe access and
+ * {@link AtomicInteger} for lock-free failed-attempt counting.
+ * Expired entries are purged automatically every 60 seconds via
+ * {@link #cleanupExpiredOtps()}.
+ *
+ * @author Nidhishaa
+ */
+@Service
+<span class="fc" id="L24">public class OtpCacheService {</span>
+
+<span class="fc" id="L26">    private static final Logger log = LoggerFactory.getLogger(OtpCacheService.class);</span>
+
+    // Structure: email -&gt; { otp, expiryTime, attempts }
+<span class="fc" id="L29">    private final Map&lt;String, OtpData&gt; otpCache = new ConcurrentHashMap&lt;&gt;();</span>
+
+    private static final int OTP_VALIDITY_SECONDS = 60;
+    private static final int MAX_ATTEMPTS = 3;
+
+    public static class OtpData {
+        public final String otp;
+        public final long expiryTime;
+        private final AtomicInteger failedAttempts;
+
+<span class="fc" id="L39">        public OtpData(String otp, long expiryTime) {</span>
+<span class="fc" id="L40">            this.otp = otp;</span>
+<span class="fc" id="L41">            this.expiryTime = expiryTime;</span>
+<span class="fc" id="L42">            this.failedAttempts = new AtomicInteger(0);</span>
+<span class="fc" id="L43">        }</span>
+
+        public boolean isExpired() {
+<span class="fc bfc" id="L46" title="All 2 branches covered.">            return System.currentTimeMillis() &gt; expiryTime;</span>
+        }
+
+        public boolean isLocked() {
+<span class="fc bfc" id="L50" title="All 2 branches covered.">            return failedAttempts.get() &gt;= MAX_ATTEMPTS;</span>
+        }
+
+        public int incrementAndGetFailedAttempts() {
+<span class="fc" id="L54">            return failedAttempts.incrementAndGet();</span>
+        }
+
+        public int getFailedAttempts() {
+<span class="fc" id="L58">            return failedAttempts.get();</span>
+        }
+    }
+
+    /**
+     * Store OTP for a user email with 60-second expiry
+     */
+    public void storeOtp(String email, String otp) {
+<span class="fc" id="L66">        long expiryTime = System.currentTimeMillis() + (OTP_VALIDITY_SECONDS * 1000);</span>
+<span class="fc" id="L67">        OtpData otpData = new OtpData(otp, expiryTime);</span>
+<span class="fc" id="L68">        otpCache.put(email.toLowerCase(), otpData);</span>
+<span class="fc" id="L69">        log.info(&quot;OTP stored for email: {} with expiry in {} seconds&quot;, email, OTP_VALIDITY_SECONDS);</span>
+<span class="fc" id="L70">    }</span>
+
+    /**
+     * Verify OTP for a user
+     * @return true if OTP is valid and not expired
+     */
+    public boolean verifyOtp(String email, String providedOtp) {
+<span class="fc" id="L77">        String emailKey = email.toLowerCase();</span>
+
+<span class="fc" id="L79">        OtpData otpData = otpCache.get(emailKey);</span>
+<span class="fc bfc" id="L80" title="All 2 branches covered.">        if (otpData == null) {</span>
+<span class="fc" id="L81">            log.warn(&quot;OTP not found for email: {}&quot;, email);</span>
+<span class="fc" id="L82">            return false;</span>
+        }
+
+        // Check if locked due to too many failed attempts
+<span class="fc bfc" id="L86" title="All 2 branches covered.">        if (otpData.isLocked()) {</span>
+<span class="fc" id="L87">            log.warn(&quot;OTP verification locked for email: {} due to max attempts&quot;, email);</span>
+<span class="fc" id="L88">            return false;</span>
+        }
+
+        // Check expiry
+<span class="fc bfc" id="L92" title="All 2 branches covered.">        if (otpData.isExpired()) {</span>
+<span class="fc" id="L93">            log.warn(&quot;OTP expired for email: {}&quot;, email);</span>
+<span class="fc" id="L94">            removeOtp(email);</span>
+<span class="fc" id="L95">            return false;</span>
+        }
+
+        // Check OTP value
+<span class="fc bfc" id="L99" title="All 2 branches covered.">        if (!otpData.otp.equals(providedOtp)) {</span>
+<span class="fc" id="L100">            int attempts = otpData.incrementAndGetFailedAttempts();</span>
+<span class="fc" id="L101">            log.warn(&quot;Invalid OTP for email: {}. Attempt {}/{}&quot;, </span>
+<span class="fc" id="L102">                email, attempts, MAX_ATTEMPTS);</span>
+<span class="fc" id="L103">            return false;</span>
+        }
+
+        // Success - remove OTP
+<span class="fc" id="L107">        removeOtp(email);</span>
+<span class="fc" id="L108">        log.info(&quot;OTP verified successfully for email: {}&quot;, email);</span>
+<span class="fc" id="L109">        return true;</span>
+    }
+
+    /**
+     * Get remaining time in seconds for OTP expiry
+     */
+    public int getRemainingSeconds(String email) {
+<span class="fc" id="L116">        String emailKey = email.toLowerCase();</span>
+
+<span class="fc" id="L118">        OtpData otpData = otpCache.get(emailKey);</span>
+<span class="fc bfc" id="L119" title="All 2 branches covered.">        if (otpData == null) {</span>
+<span class="fc" id="L120">            return -1;</span>
+        }
+<span class="fc" id="L122">        long remainingMs = otpData.expiryTime - System.currentTimeMillis();</span>
+<span class="fc" id="L123">        return Math.max(0, (int) (remainingMs / 1000));</span>
+    }
+
+    /**
+     * Remove OTP from cache
+     */
+    public void removeOtp(String email) {
+<span class="fc" id="L130">        otpCache.remove(email.toLowerCase());</span>
+<span class="fc" id="L131">        log.info(&quot;OTP removed for email: {}&quot;, email);</span>
+<span class="fc" id="L132">    }</span>
+
+    /**
+     * Check if OTP exists and is still valid
+     */
+    public boolean hasValidOtp(String email) {
+<span class="fc" id="L138">        String emailKey = email.toLowerCase();</span>
+
+<span class="fc" id="L140">        OtpData otpData = otpCache.get(emailKey);</span>
+<span class="fc bfc" id="L141" title="All 2 branches covered.">        if (otpData == null) {</span>
+<span class="fc" id="L142">            return false;</span>
+        }
+<span class="pc bpc" id="L144" title="1 of 4 branches missed.">        return !otpData.isExpired() &amp;&amp; !otpData.isLocked();</span>
+    }
+
+    /**
+     * Get failed attempt count
+     */
+    public int getFailedAttempts(String email) {
+<span class="fc" id="L151">        String emailKey = email.toLowerCase();</span>
+<span class="fc" id="L152">        OtpData data = otpCache.get(emailKey);</span>
+<span class="fc bfc" id="L153" title="All 2 branches covered.">        return data != null ? data.getFailedAttempts() : 0;</span>
+    }
+
+    /**
+     * Clear all expired OTPs. Runs automatically every 60 seconds.
+     */
+    @Scheduled(fixedRate = 60_000)
+    public void cleanupExpiredOtps() {
+<span class="fc" id="L161">        List&lt;String&gt; expiredEmails = new ArrayList&lt;&gt;();</span>
+<span class="fc" id="L162">        otpCache.forEach((email, data) -&gt; {</span>
+<span class="fc bfc" id="L163" title="All 2 branches covered.">            if (data.isExpired()) {</span>
+<span class="fc" id="L164">                expiredEmails.add(email);</span>
+            }
+<span class="fc" id="L166">        });</span>
+<span class="fc" id="L167">        expiredEmails.forEach(otpCache::remove);</span>
+<span class="fc bfc" id="L168" title="All 2 branches covered.">        if (!expiredEmails.isEmpty()) {</span>
+<span class="fc" id="L169">            log.info(&quot;Cleaned up {} expired OTPs&quot;, expiredEmails.size());</span>
+        }
+<span class="fc" id="L171">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.11.202310140853</span></div></body></html>

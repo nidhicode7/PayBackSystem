@@ -1,0 +1,928 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>ExpenseClaimServiceImpl.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">Employee Expense Reimbursement System</a> &gt; <a href="index.source.html" class="el_package">in.dicepay.reimbursement.service</a> &gt; <span class="el_source">ExpenseClaimServiceImpl.java</span></div><h1>ExpenseClaimServiceImpl.java</h1><pre class="source lang-java linenums">package in.dicepay.reimbursement.service;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
+import java.math.BigDecimal;
+import java.time.DayOfWeek;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.YearMonth;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
+
+import in.dicepay.reimbursement.config.AppProperties;
+import in.dicepay.reimbursement.common.BadRequestException;
+import in.dicepay.reimbursement.common.BusinessException;
+import in.dicepay.reimbursement.common.ConflictException;
+import in.dicepay.reimbursement.common.ForbiddenActionException;
+import in.dicepay.reimbursement.common.ResourceNotFoundException;
+import in.dicepay.reimbursement.dto.DashboardStatsDTO;
+import in.dicepay.reimbursement.dto.ExpenseClaimRequestDTO;
+import in.dicepay.reimbursement.dto.ExpenseClaimResponseDTO;
+import in.dicepay.reimbursement.dto.ExpenseClaimReviewDTO;
+import in.dicepay.reimbursement.dto.ExpenseClaimSearchCriteria;
+import in.dicepay.reimbursement.dto.ExpenseClaimSummaryDTO;
+import in.dicepay.reimbursement.dto.ExpenseDashboardSummaryDTO;
+import in.dicepay.reimbursement.dto.MonthlyExpenseTotalDTO;
+import in.dicepay.reimbursement.dto.WeeklyClaimStatsDTO;
+import in.dicepay.reimbursement.enums.ClaimStatus;
+import in.dicepay.reimbursement.enums.ExpenseCategory;
+import in.dicepay.reimbursement.enums.UserRole;
+import in.dicepay.reimbursement.model.ExpenseClaim;
+import in.dicepay.reimbursement.model.User;
+import in.dicepay.reimbursement.repository.ExpenseClaimRepository;
+import in.dicepay.reimbursement.repository.UserRepository;
+import in.dicepay.reimbursement.repository.spec.ExpenseClaimSpecifications;
+import in.dicepay.reimbursement.mapper.ExpenseClaimMapper;
+import jakarta.validation.ConstraintViolation;
+import jakarta.validation.Validator;
+import lombok.extern.slf4j.Slf4j;
+
+/**
+ * Implementation of {@link ExpenseClaimService} containing all business logic
+ * for expense-claim operations (both admin and employee).
+ *
+ * &lt;ul&gt;
+ *   &lt;li&gt;&lt;b&gt;Constructor injection&lt;/b&gt; — all dependencies are final and injected
+ *       via constructor, making the class immutable and test-friendly.&lt;/li&gt;
+ *   &lt;li&gt;&lt;b&gt;Structured logging&lt;/b&gt; — every operation logs entry/exit with
+ *       relevant identifiers (claim ID, admin ID, employee ID) for traceability.&lt;/li&gt;
+ *   &lt;li&gt;&lt;b&gt;Fail-fast validation&lt;/b&gt; — business rules are checked early before
+ *       any mutation, producing clear error messages.&lt;/li&gt;
+ *   &lt;li&gt;&lt;b&gt;Transactional boundaries&lt;/b&gt; — write operations are wrapped in
+ *       {@code @Transactional} to ensure atomicity; reads use
+ *       {@code readOnly = true} for performance.&lt;/li&gt;
+ *   &lt;li&gt;&lt;b&gt;Entity validation before persist&lt;/b&gt; — the service injects
+ *       {@link jakarta.validation.Validator} and explicitly validates the
+ *       entity against {@code @ValidExpenseClaim} before persist. Rules are
+ *       defined declaratively via annotations; validation is triggered in
+ *       the service layer for full control over error handling.&lt;/li&gt;
+ *   &lt;li&gt;&lt;b&gt;File storage&lt;/b&gt; — receipt attachments are stored on the local
+ *       filesystem under a configurable directory, with the path reference
+ *       persisted in the DB. File names are UUIDs to prevent collisions.&lt;/li&gt;
+ * &lt;/ul&gt;
+ */
+<span class="fc" id="L83">@Slf4j</span>
+@Service
+@SuppressWarnings(&quot;null&quot;)
+public class ExpenseClaimServiceImpl implements ExpenseClaimService {
+
+    /** Allowed MIME types for receipt uploads. */
+<span class="fc" id="L89">    private static final Set&lt;String&gt; ALLOWED_CONTENT_TYPES = Set.of(</span>
+            &quot;image/jpeg&quot;, &quot;image/png&quot;, &quot;image/gif&quot;, &quot;image/webp&quot;,
+            &quot;application/pdf&quot;
+    );
+
+    /** Maximum receipt file size: 5 MB. */
+    private static final long MAX_FILE_SIZE_BYTES = 5L * 1024 * 1024;
+
+    private final ExpenseClaimRepository claimRepository;
+    private final UserRepository userRepository;
+    private final ExpenseClaimMapper claimMapper;
+    private final Validator validator;
+    private final Path receiptStorageDir;
+    private final ClaimNotificationService notificationService;
+    private final BigDecimal monthlyClaimLimit;
+
+    public ExpenseClaimServiceImpl(ExpenseClaimRepository claimRepository,
+                                   UserRepository userRepository,
+                                   ExpenseClaimMapper claimMapper,
+                                   Validator validator,
+                                   AppProperties appProperties,
+<span class="fc" id="L110">                                   ClaimNotificationService notificationService) {</span>
+<span class="fc" id="L111">        this.claimRepository = claimRepository;</span>
+<span class="fc" id="L112">        this.userRepository = userRepository;</span>
+<span class="fc" id="L113">        this.claimMapper = claimMapper;</span>
+<span class="fc" id="L114">        this.validator = validator;</span>
+<span class="fc" id="L115">        this.receiptStorageDir = Paths.get(appProperties.getReceipt().getStorageDir()).toAbsolutePath().normalize();</span>
+<span class="fc" id="L116">        this.notificationService = notificationService;</span>
+<span class="fc" id="L117">        this.monthlyClaimLimit = appProperties.getPolicy().getMonthlyClaimLimit();</span>
+<span class="fc" id="L118">    }</span>
+
+    // ==================================================================
+    // Admin — Query operations
+    // ==================================================================
+
+    /** {@inheritDoc}
+     */
+    @Override
+    @Transactional(readOnly = true)
+    public DashboardStatsDTO getDashboardStats() {
+<span class="fc" id="L129">        log.info(&quot;Fetching dashboard stats&quot;);</span>
+
+<span class="fc" id="L131">        List&lt;Object[]&gt; rows = claimRepository.getDashboardAggregates();</span>
+<span class="pc bpc" id="L132" title="1 of 6 branches missed.">        Object[] row = (rows == null || rows.isEmpty() || rows.get(0) == null)</span>
+<span class="fc" id="L133">                ? new Object[]{0L, 0L, 0L, 0L, 0L, BigDecimal.ZERO}</span>
+<span class="fc" id="L134">                : rows.get(0);</span>
+<span class="fc" id="L135">        DashboardStatsDTO stats = claimMapper.toDashboardStatsDTO(row);</span>
+
+<span class="fc" id="L137">        log.info(&quot;Dashboard stats — total: {}, pending: {}, approved: {}, rejected: {}, requestForReopening: {}, totalAmount: {}&quot;,</span>
+<span class="fc" id="L138">                stats.getTotal(), stats.getPending(), stats.getApproved(),</span>
+<span class="fc" id="L139">                stats.getRejected(), stats.getRequestForReopening(), stats.getTotalAmount());</span>
+
+<span class="fc" id="L141">        return stats;</span>
+    }
+
+    /** {@inheritDoc} 
+    */
+    @Override
+    @Transactional(readOnly = true)
+    public Page&lt;ExpenseClaimResponseDTO&gt; getAllClaims(ClaimStatus status, Pageable pageable) {
+<span class="fc" id="L149">        log.info(&quot;Fetching claims — status filter: {}, page: {}, size: {}&quot;,</span>
+<span class="fc" id="L150">                status, pageable.getPageNumber(), pageable.getPageSize());</span>
+
+        Page&lt;ExpenseClaim&gt; claimsPage;
+<span class="fc bfc" id="L153" title="All 2 branches covered.">        if (status != null) {</span>
+<span class="fc" id="L154">            claimsPage = claimRepository.findByStatusWithRelations(status, pageable);</span>
+        } else {
+<span class="fc" id="L156">            claimsPage = claimRepository.findAllWithRelations(pageable);</span>
+        }
+
+<span class="fc" id="L159">        log.info(&quot;Retrieved {} claims (total: {})&quot;,</span>
+<span class="fc" id="L160">                claimsPage.getNumberOfElements(), claimsPage.getTotalElements());</span>
+
+<span class="fc" id="L162">        return claimsPage.map(claimMapper::toResponseDTO);</span>
+    }
+
+    /** {@inheritDoc} 
+    */
+    @Override
+    @Transactional(readOnly = true)
+    public Page&lt;ExpenseClaimResponseDTO&gt; getAllClaims(ClaimStatus status, String search, Pageable pageable) {
+<span class="fc" id="L170">        log.info(&quot;Fetching claims — status: {}, search: '{}', page: {}, size: {}&quot;,</span>
+<span class="fc" id="L171">                status, search, pageable.getPageNumber(), pageable.getPageSize());</span>
+
+        Page&lt;ExpenseClaim&gt; claimsPage;
+<span class="fc bfc" id="L174" title="All 4 branches covered.">        boolean hasSearch = search != null &amp;&amp; !search.isBlank();</span>
+
+<span class="fc bfc" id="L176" title="All 2 branches covered.">        if (hasSearch) {</span>
+<span class="fc" id="L177">            String searchPattern = &quot;%&quot; + sanitizeLikePattern(search) + &quot;%&quot;;</span>
+<span class="fc bfc" id="L178" title="All 2 branches covered.">            if (status != null) {</span>
+<span class="fc" id="L179">                claimsPage = claimRepository.searchClaimsByStatus(searchPattern, status, pageable);</span>
+            } else {
+<span class="fc" id="L181">                claimsPage = claimRepository.searchClaims(searchPattern, pageable);</span>
+            }
+<span class="fc" id="L183">        } else {</span>
+<span class="fc bfc" id="L184" title="All 2 branches covered.">            if (status != null) {</span>
+<span class="fc" id="L185">                claimsPage = claimRepository.findByStatusWithRelations(status, pageable);</span>
+            } else {
+<span class="fc" id="L187">                claimsPage = claimRepository.findAllWithRelations(pageable);</span>
+            }
+        }
+
+<span class="fc" id="L191">        log.info(&quot;Retrieved {} claims (total: {})&quot;,</span>
+<span class="fc" id="L192">                claimsPage.getNumberOfElements(), claimsPage.getTotalElements());</span>
+
+<span class="fc" id="L194">        return claimsPage.map(claimMapper::toResponseDTO);</span>
+    }
+
+    /** {@inheritDoc}
+     */
+    @Override
+    @Transactional(readOnly = true)
+    public Page&lt;ExpenseClaimResponseDTO&gt; getAllClaimsFiltered(
+            ClaimStatus status,
+            ExpenseCategory expenseType,
+            BigDecimal minAmount,
+            BigDecimal maxAmount,
+            LocalDate startDate,
+            LocalDate endDate,
+            String search,
+            Pageable pageable) {
+
+<span class="fc" id="L211">        log.info(&quot;Fetching claims (Specification) — status: {}, expenseType: {}, amount: [{}-{}], &quot;</span>
+                        + &quot;date: [{}-{}], search: '{}', page: {}, size: {}&quot;,
+                status, expenseType, minAmount, maxAmount,
+                startDate, endDate, search,
+<span class="fc" id="L215">                pageable.getPageNumber(), pageable.getPageSize());</span>
+
+        // Sanitize the search term for LIKE patterns
+<span class="pc bpc" id="L218" title="1 of 4 branches missed.">        String sanitizedSearch = (search != null &amp;&amp; !search.isBlank())</span>
+<span class="fc" id="L219">                ? sanitizeLikePattern(search)</span>
+<span class="fc" id="L220">                : null;</span>
+
+<span class="fc" id="L222">        Specification&lt;ExpenseClaim&gt; spec = ExpenseClaimSpecifications.fromAdminCriteria(</span>
+                status, expenseType, minAmount, maxAmount, startDate, endDate, sanitizedSearch);
+
+<span class="fc" id="L225">        Page&lt;ExpenseClaim&gt; claimsPage = claimRepository.findAll(spec, pageable);</span>
+
+<span class="fc" id="L227">        log.info(&quot;Retrieved {} claims (total: {})&quot;,</span>
+<span class="fc" id="L228">                claimsPage.getNumberOfElements(), claimsPage.getTotalElements());</span>
+
+<span class="fc" id="L230">        return claimsPage.map(claimMapper::toResponseDTO);</span>
+    }
+
+    /** {@inheritDoc}
+     */
+    @Override
+    @Transactional(readOnly = true)
+    public WeeklyClaimStatsDTO getWeeklyStats(int weekOffset) {
+<span class="fc bfc" id="L238" title="All 4 branches covered.">        if (weekOffset &lt; 0 || weekOffset &gt; 52) {</span>
+<span class="fc" id="L239">            throw new BadRequestException(&quot;weekOffset must be between 0 and 52&quot;);</span>
+        }
+
+<span class="fc" id="L242">        log.info(&quot;Fetching weekly stats — weekOffset: {}&quot;, weekOffset);</span>
+
+        // Calculate the Monday 00:00 of the target week (ISO week: Mon=1 .. Sun=7)
+<span class="fc" id="L245">        LocalDate today = LocalDate.now();</span>
+<span class="fc" id="L246">        LocalDate monday = today.with(DayOfWeek.MONDAY).minusWeeks(weekOffset);</span>
+<span class="fc" id="L247">        OffsetDateTime weekStart = monday.atStartOfDay().atOffset(ZoneOffset.UTC);</span>
+<span class="fc" id="L248">        OffsetDateTime weekEnd = weekStart.plusDays(7);</span>
+
+<span class="fc" id="L250">        List&lt;Object[]&gt; rows = claimRepository.countByDayOfWeek(weekStart, weekEnd);</span>
+<span class="fc" id="L251">        WeeklyClaimStatsDTO stats = claimMapper.toWeeklyStatsDTO(rows);</span>
+
+<span class="fc" id="L253">        long totalClaims = stats.getData().stream()</span>
+<span class="fc" id="L254">                .mapToLong(WeeklyClaimStatsDTO.DayCount::getClaims).sum();</span>
+<span class="fc" id="L255">        log.info(&quot;Weekly stats — weekOffset: {}, total claims: {}&quot;, weekOffset, totalClaims);</span>
+
+<span class="fc" id="L257">        return stats;</span>
+    }
+
+    /** {@inheritDoc}
+     */
+    @Override
+    @Transactional(readOnly = true)
+    public ExpenseClaimResponseDTO getClaimById(UUID claimId) {
+<span class="fc" id="L265">        log.info(&quot;Fetching claim by ID: {}&quot;, claimId);</span>
+
+<span class="fc" id="L267">        ExpenseClaim claim = findClaimOrThrow(claimId);</span>
+<span class="fc" id="L268">        return claimMapper.toResponseDTO(claim);</span>
+    }
+
+    // ==================================================================
+    // Admin — Command operations
+    // ==================================================================
+
+    /** {@inheritDoc}
+     */
+    @Override
+    @Transactional
+    public ExpenseClaimResponseDTO reviewClaim(UUID claimId,
+                                               ExpenseClaimReviewDTO reviewDTO,
+                                               UUID reviewerId) {
+<span class="fc" id="L282">        log.info(&quot;Review request — claimId: {}, reviewerId: {}, targetStatus: {}&quot;,</span>
+<span class="fc" id="L283">                claimId, reviewerId, reviewDTO.getStatus());</span>
+
+        // 1. Validate the reviewer
+<span class="fc" id="L286">        User admin = findAdminOrThrow(reviewerId);</span>
+
+        // 2. Fetch the claim
+<span class="fc" id="L289">        ExpenseClaim claim = findClaimOrThrow(claimId);</span>
+
+        // 3. Assert the claim is not blocked
+<span class="fc bfc" id="L292" title="All 2 branches covered.">        if (claim.isBlocked()) {</span>
+<span class="fc" id="L293">            log.warn(&quot;Claim {} is blocked and cannot have its status changed&quot;, claimId);</span>
+<span class="fc" id="L294">            throw new ConflictException(</span>
+                    &quot;This claim is blocked and its status cannot be changed.&quot;);
+        }
+
+        // 4. Assert the claim is reviewable (PENDING or REQUEST_FOR_REOPENING)
+<span class="fc" id="L299">        assertClaimIsReviewable(claim);</span>
+
+        // 5. If rejecting a REQUEST_FOR_REOPENING claim, block it
+<span class="fc bfc" id="L302" title="All 2 branches covered.">        boolean shouldBlock = claim.getStatus() == ClaimStatus.REQUEST_FOR_REOPENING</span>
+<span class="pc bpc" id="L303" title="1 of 2 branches missed.">                &amp;&amp; reviewDTO.getStatus() == ClaimStatus.REJECTED;</span>
+
+        // 6. Apply the review
+<span class="fc" id="L306">        claim.setStatus(reviewDTO.getStatus());</span>
+<span class="fc" id="L307">        claim.setReviewedBy(admin);</span>
+<span class="fc" id="L308">        claim.setReviewedAt(OffsetDateTime.now());</span>
+<span class="fc" id="L309">        claim.setAdminComment(reviewDTO.getAdminComment());</span>
+<span class="fc bfc" id="L310" title="All 2 branches covered.">        if (shouldBlock) {</span>
+<span class="fc" id="L311">            claim.setBlocked(true);</span>
+        }
+
+        // 7. Validate entity against business rules (mirrors DB CHECK constraints)
+<span class="fc" id="L315">        validateEntityOrThrow(claim);</span>
+
+        // 6. Persist
+<span class="fc" id="L318">        ExpenseClaim savedClaim = claimRepository.save(claim);</span>
+
+<span class="fc" id="L320">        log.info(&quot;Claim {} reviewed successfully — new status: {}, reviewer: {}&quot;,</span>
+<span class="fc" id="L321">                claimId, savedClaim.getStatus(), reviewerId);</span>
+
+        // 7. Send email notification to the employee (async — does not block response)
+<span class="fc" id="L324">        notificationService.sendReviewNotification(savedClaim);</span>
+
+<span class="fc" id="L326">        return claimMapper.toResponseDTO(savedClaim);</span>
+    }
+
+    // ==================================================================
+    // Employee — Command operations
+    // ==================================================================
+
+    /** {@inheritDoc} 
+    */
+    @Override
+    @Transactional
+    public ExpenseClaimResponseDTO createClaim(ExpenseClaimRequestDTO requestDTO,
+                                               MultipartFile receipt,
+                                               UUID employeeId) {
+<span class="fc" id="L340">        log.info(&quot;Create claim request — employeeId: {}, expenseType: {}, amount: {}&quot;,</span>
+<span class="fc" id="L341">                employeeId, requestDTO.getExpenseType(), requestDTO.getAmount());</span>
+
+        // 1. Validate the employee exists and is active
+<span class="fc" id="L344">        User employee = findActiveUserOrThrow(employeeId);</span>
+
+        // 2. Enforce monthly claim limit policy
+<span class="fc" id="L347">        enforceMonthlyClaimLimit(employeeId, requestDTO.getAmount());</span>
+
+        // 3. Reject duplicate claims
+<span class="fc" id="L350">        rejectIfDuplicateClaim(employeeId, requestDTO);</span>
+
+        // 4. Validate receipt &amp; pre-compute storage path (no disk I/O yet)
+<span class="fc" id="L353">        String receiptRelativePath = null;</span>
+<span class="fc bfc" id="L354" title="All 4 branches covered.">        if (receipt != null &amp;&amp; !receipt.isEmpty()) {</span>
+<span class="fc" id="L355">            receiptRelativePath = validateAndPrepareReceiptPath(receipt, employeeId);</span>
+        }
+
+        // 5. Build the entity from the DTO via the mapper (includes receipt path)
+<span class="fc" id="L359">        ExpenseClaim claim = claimMapper.toEntity(requestDTO, employee, receiptRelativePath);</span>
+
+        // 6. Validate entity against business rules (mirrors DB CHECK constraints)
+<span class="fc" id="L362">        validateEntityOrThrow(claim);</span>
+
+        // 7. Persist with flush — ensures DB path reference exists before file write.
+        //    If this fails (constraint violation, etc.), no file is written to disk.
+<span class="fc" id="L366">        ExpenseClaim savedClaim = claimRepository.saveAndFlush(claim);</span>
+
+        // 8. Store the actual file on disk only after DB persist succeeds.
+        //    If this fails, the exception propagates and the transaction rolls back
+        //    — no orphan DB record. If step 5 failed, we never reach here — no orphan file.
+<span class="fc bfc" id="L371" title="All 2 branches covered.">        if (receiptRelativePath != null) {</span>
+<span class="fc" id="L372">            writeReceiptToDisk(receipt, receiptRelativePath);</span>
+        }
+
+<span class="fc" id="L375">        log.info(&quot;Claim {} created successfully for employee {}&quot;,</span>
+<span class="fc" id="L376">                savedClaim.getId(), employeeId);</span>
+
+<span class="fc" id="L378">        return claimMapper.toResponseDTO(savedClaim);</span>
+    }
+
+    // ==================================================================
+    // Employee — Query operations
+    // ==================================================================
+
+    /** {@inheritDoc} 
+    */
+    @Override
+    @Transactional(readOnly = true)
+        public Page&lt;ExpenseClaimSummaryDTO&gt; getMyClaimsPage(UUID employeeId,
+                                ExpenseClaimSearchCriteria criteria,
+                                Pageable pageable) {
+<span class="fc" id="L392">        log.info(&quot;Fetching claims for employee {} — page: {}, size: {}&quot;,</span>
+<span class="fc" id="L393">            employeeId, pageable.getPageNumber(), pageable.getPageSize());</span>
+
+        ExpenseClaimSearchCriteria safeCriteria =
+<span class="fc bfc" id="L396" title="All 2 branches covered.">            criteria != null ? criteria : ExpenseClaimSearchCriteria.builder().build();</span>
+
+<span class="fc" id="L398">        Specification&lt;ExpenseClaim&gt; spec = Specification.where(</span>
+<span class="fc" id="L399">                ExpenseClaimSpecifications.belongsToUser(employeeId));</span>
+
+<span class="fc" id="L401">        spec = addIfNotNull(spec, ExpenseClaimSpecifications.search(safeCriteria.getSearch()));</span>
+<span class="fc" id="L402">        spec = addIfNotNull(spec, ExpenseClaimSpecifications.status(safeCriteria.getStatus()));</span>
+<span class="fc" id="L403">        spec = addIfNotNull(spec, ExpenseClaimSpecifications.expenseType(safeCriteria.getExpenseType()));</span>
+<span class="fc" id="L404">        spec = addIfNotNull(spec, ExpenseClaimSpecifications.amountRange(</span>
+<span class="fc" id="L405">                safeCriteria.getMinAmount(), safeCriteria.getMaxAmount()));</span>
+<span class="fc" id="L406">        spec = addIfNotNull(spec, ExpenseClaimSpecifications.expenseDateRange(</span>
+<span class="fc" id="L407">                safeCriteria.getStartDate(), safeCriteria.getEndDate()));</span>
+
+<span class="fc" id="L409">        Page&lt;ExpenseClaimSummaryDTO&gt; claimsPage =</span>
+<span class="fc" id="L410">            claimRepository.findMyClaimsSummary(spec, pageable)</span>
+<span class="fc" id="L411">                    .map(claimMapper::toSummaryDTO);</span>
+
+<span class="fc" id="L413">        log.info(&quot;Retrieved {} claims for employee {} (total: {})&quot;,</span>
+<span class="fc" id="L414">            claimsPage.getNumberOfElements(), employeeId, claimsPage.getTotalElements());</span>
+
+<span class="fc" id="L416">        return claimsPage;</span>
+    }
+
+    /** {@inheritDoc} 
+    */
+    @Override
+    @Transactional(readOnly = true)
+    public ExpenseClaimResponseDTO getMyClaimById(UUID claimId, UUID employeeId) {
+<span class="fc" id="L424">        log.info(&quot;Fetching claim {} for employee {}&quot;, claimId, employeeId);</span>
+
+<span class="fc" id="L426">        ExpenseClaim claim = claimRepository.findByIdAndUserIdWithRelations(claimId, employeeId)</span>
+<span class="fc" id="L427">                .orElseThrow(() -&gt; {</span>
+<span class="fc" id="L428">                    log.warn(&quot;Claim {} not found for employee {}&quot;, claimId, employeeId);</span>
+<span class="fc" id="L429">                    return new ResourceNotFoundException(&quot;ExpenseClaim&quot;, claimId);</span>
+                });
+
+<span class="fc" id="L432">        return claimMapper.toEmployeeResponseDTO(claim);</span>
+    }
+
+    /** {@inheritDoc} 
+    */
+    @Override
+    @Transactional(readOnly = true)
+    public ExpenseDashboardSummaryDTO getMyDashboardSummary(UUID employeeId) {
+<span class="fc" id="L440">        log.info(&quot;Fetching dashboard summary for employee {}&quot;, employeeId);</span>
+
+<span class="fc" id="L442">        List&lt;ExpenseClaimRepository.StatusAggregate&gt; statusAggregates =</span>
+<span class="fc" id="L443">                claimRepository.aggregateTotalsByStatus(employeeId);</span>
+
+<span class="fc" id="L445">        Map&lt;ClaimStatus, ExpenseClaimRepository.StatusAggregate&gt; byStatus = new EnumMap&lt;&gt;(ClaimStatus.class);</span>
+<span class="fc bfc" id="L446" title="All 2 branches covered.">        if (statusAggregates != null) {</span>
+<span class="fc bfc" id="L447" title="All 2 branches covered.">            for (ExpenseClaimRepository.StatusAggregate aggregate : statusAggregates) {</span>
+<span class="fc bfc" id="L448" title="All 4 branches covered.">                if (aggregate != null &amp;&amp; aggregate.getStatus() != null) {</span>
+<span class="fc" id="L449">                    byStatus.put(aggregate.getStatus(), aggregate);</span>
+                }
+<span class="fc" id="L451">            }</span>
+        }
+
+<span class="fc" id="L454">        BigDecimal pendingAmount = getAggregateAmount(byStatus.get(ClaimStatus.PENDING));</span>
+<span class="fc" id="L455">        BigDecimal approvedAmount = getAggregateAmount(byStatus.get(ClaimStatus.APPROVED));</span>
+<span class="fc" id="L456">        BigDecimal rejectedAmount = getAggregateAmount(byStatus.get(ClaimStatus.REJECTED));</span>
+<span class="fc" id="L457">        BigDecimal requestForReopeningAmount = getAggregateAmount(byStatus.get(ClaimStatus.REQUEST_FOR_REOPENING));</span>
+
+<span class="fc" id="L459">        long pendingCount = getAggregateCount(byStatus.get(ClaimStatus.PENDING));</span>
+<span class="fc" id="L460">        long approvedCount = getAggregateCount(byStatus.get(ClaimStatus.APPROVED));</span>
+<span class="fc" id="L461">        long rejectedCount = getAggregateCount(byStatus.get(ClaimStatus.REJECTED));</span>
+<span class="fc" id="L462">        long requestForReopeningCount = getAggregateCount(byStatus.get(ClaimStatus.REQUEST_FOR_REOPENING));</span>
+
+<span class="fc" id="L464">        BigDecimal totalAmount = pendingAmount.add(approvedAmount).add(rejectedAmount).add(requestForReopeningAmount);</span>
+<span class="fc" id="L465">        long totalCount = pendingCount + approvedCount + rejectedCount + requestForReopeningCount;</span>
+
+<span class="fc" id="L467">        List&lt;ExpenseClaimRepository.MonthlyAggregate&gt; monthlyAggregates =</span>
+<span class="fc" id="L468">                claimRepository.aggregateMonthlyTotals(employeeId);</span>
+
+<span class="fc" id="L470">        Map&lt;YearMonth, BigDecimal&gt; monthTotals = new HashMap&lt;&gt;();</span>
+<span class="fc bfc" id="L471" title="All 2 branches covered.">        if (monthlyAggregates != null) {</span>
+<span class="fc bfc" id="L472" title="All 2 branches covered.">            for (ExpenseClaimRepository.MonthlyAggregate aggregate : monthlyAggregates) {</span>
+<span class="fc bfc" id="L473" title="All 6 branches covered.">                if (aggregate == null || aggregate.getYear() == null || aggregate.getMonth() == null) {</span>
+<span class="fc" id="L474">                    continue;</span>
+                }
+<span class="fc" id="L476">                YearMonth key = YearMonth.of(aggregate.getYear(), aggregate.getMonth());</span>
+<span class="fc bfc" id="L477" title="All 2 branches covered.">                monthTotals.put(key, aggregate.getTotalAmount() != null ? aggregate.getTotalAmount() : BigDecimal.ZERO);</span>
+<span class="fc" id="L478">            }</span>
+        }
+
+<span class="fc" id="L481">        YearMonth end = YearMonth.now();</span>
+<span class="fc" id="L482">        YearMonth start = end.minusMonths(6);</span>
+<span class="fc" id="L483">        List&lt;MonthlyExpenseTotalDTO&gt; monthlyTotals = new ArrayList&lt;&gt;();</span>
+
+<span class="fc bfc" id="L485" title="All 2 branches covered.">        for (int i = 0; i &lt;= 6; i++) {</span>
+<span class="fc" id="L486">            YearMonth current = start.plusMonths(i);</span>
+<span class="fc" id="L487">            BigDecimal amount = monthTotals.getOrDefault(current, BigDecimal.ZERO);</span>
+<span class="fc" id="L488">            monthlyTotals.add(MonthlyExpenseTotalDTO.builder()</span>
+<span class="fc" id="L489">                    .month(current.toString())</span>
+<span class="fc" id="L490">                    .totalAmount(amount)</span>
+<span class="fc" id="L491">                    .build());</span>
+        }
+
+<span class="fc" id="L494">        return ExpenseDashboardSummaryDTO.builder()</span>
+<span class="fc" id="L495">                .totalAmount(totalAmount)</span>
+<span class="fc" id="L496">                .pendingAmount(pendingAmount)</span>
+<span class="fc" id="L497">                .approvedAmount(approvedAmount)</span>
+<span class="fc" id="L498">                .rejectedAmount(rejectedAmount)</span>
+<span class="fc" id="L499">                .requestForReopeningAmount(requestForReopeningAmount)</span>
+<span class="fc" id="L500">                .totalCount(totalCount)</span>
+<span class="fc" id="L501">                .pendingCount(pendingCount)</span>
+<span class="fc" id="L502">                .approvedCount(approvedCount)</span>
+<span class="fc" id="L503">                .rejectedCount(rejectedCount)</span>
+<span class="fc" id="L504">                .requestForReopeningCount(requestForReopeningCount)</span>
+<span class="fc" id="L505">                .monthlyTotals(monthlyTotals)</span>
+<span class="fc" id="L506">                .build();</span>
+    }
+
+    @Override
+    @Transactional
+    public ExpenseClaimResponseDTO updateClaimResponseDTO(UUID claimId,
+                                                          ExpenseClaimRequestDTO requestDTO,
+                                                          MultipartFile receipt,
+                                                          UUID employeeId) {
+        // Verify ownership and that claim exists
+<span class="fc" id="L516">        ExpenseClaim claim = claimRepository.findByIdAndUserIdWithRelations(claimId, employeeId)</span>
+<span class="fc" id="L517">                .orElseThrow(() -&gt; new ResourceNotFoundException(</span>
+                        &quot;Claim not found or does not belong to this employee&quot;, claimId));
+
+        // Only PENDING claims can be updated
+<span class="fc bfc" id="L521" title="All 2 branches covered.">        if (claim.getStatus() != ClaimStatus.PENDING) {</span>
+<span class="fc" id="L522">            throw new ConflictException(</span>
+<span class="fc" id="L523">                    &quot;Only PENDING claims can be updated. Current status: &quot; + claim.getStatus());</span>
+        }
+
+        // Update claim fields
+<span class="fc" id="L527">        claim.setTitle(requestDTO.getTitle());</span>
+<span class="fc" id="L528">        claim.setExpenseType(requestDTO.getExpenseType());</span>
+<span class="fc" id="L529">        claim.setAmount(requestDTO.getAmount());</span>
+<span class="fc" id="L530">        claim.setExpenseDate(requestDTO.getExpenseDate());</span>
+<span class="fc" id="L531">        claim.setDescription(requestDTO.getDescription());</span>
+
+        // Handle receipt update if provided
+<span class="pc bpc" id="L534" title="1 of 4 branches missed.">        if (receipt != null &amp;&amp; !receipt.isEmpty()) {</span>
+<span class="fc" id="L535">            String receiptPath = validateAndPrepareReceiptPath(receipt, employeeId);</span>
+<span class="fc" id="L536">            claim.setReceiptPath(receiptPath);</span>
+        }
+
+        // Validate the updated entity
+<span class="fc" id="L540">        validateEntityOrThrow(claim);</span>
+
+        // Save to database
+<span class="fc" id="L543">        claim = claimRepository.save(claim);</span>
+<span class="fc" id="L544">        log.info(&quot;Claim {} updated by employee {}&quot;, claimId, employeeId);</span>
+
+        // Persist receipt file after successful DB save
+<span class="pc bpc" id="L547" title="1 of 4 branches missed.">        if (receipt != null &amp;&amp; !receipt.isEmpty()) {</span>
+<span class="fc" id="L548">            writeReceiptToDisk(receipt, claim.getReceiptPath());</span>
+        }
+
+<span class="fc" id="L551">        return claimMapper.toResponseDTO(claim);</span>
+    }
+
+    @Override
+    @Transactional
+    public void deleteClaim(UUID claimId, UUID employeeId) {
+        // Verify ownership and that claim exists
+<span class="fc" id="L558">        ExpenseClaim claim = claimRepository.findByIdAndUserIdWithRelations(claimId, employeeId)</span>
+<span class="fc" id="L559">                .orElseThrow(() -&gt; new ResourceNotFoundException(</span>
+                        &quot;Claim not found or does not belong to this employee&quot;, claimId));
+
+        // Only PENDING claims can be deleted
+<span class="fc bfc" id="L563" title="All 2 branches covered.">        if (claim.getStatus() != ClaimStatus.PENDING) {</span>
+<span class="fc" id="L564">            throw new ConflictException(</span>
+<span class="fc" id="L565">                    &quot;Only PENDING claims can be deleted. Current status: &quot; + claim.getStatus());</span>
+        }
+
+        // Clean up receipt file from disk before deleting from DB
+<span class="fc bfc" id="L569" title="All 4 branches covered.">        if (claim.getReceiptPath() != null &amp;&amp; !claim.getReceiptPath().isEmpty()) {</span>
+            try {
+<span class="fc" id="L571">                Path parentDir = receiptStorageDir.getParent();</span>
+<span class="pc bpc" id="L572" title="1 of 2 branches missed.">                if (parentDir == null) {</span>
+<span class="nc" id="L573">                    log.warn(&quot;Receipt storage directory has no parent — cannot resolve receipt path&quot;);</span>
+                } else {
+<span class="fc" id="L575">                    Path filePath = parentDir.resolve(claim.getReceiptPath()).normalize();</span>
+<span class="fc" id="L576">                    Files.deleteIfExists(filePath);</span>
+<span class="fc" id="L577">                    log.debug(&quot;Receipt file deleted from disk: {}&quot;, filePath);</span>
+                }
+<span class="nc" id="L579">            } catch (IOException e) {</span>
+<span class="nc" id="L580">                log.warn(&quot;Failed to delete receipt file from disk: {}&quot;, e.getMessage());</span>
+<span class="fc" id="L581">            }</span>
+        }
+
+        // Delete the claim from database
+<span class="fc" id="L585">        claimRepository.delete(claim);</span>
+<span class="fc" id="L586">        log.info(&quot;Claim {} deleted by employee {}&quot;, claimId, employeeId);</span>
+<span class="fc" id="L587">    }</span>
+
+    /** {@inheritDoc} 
+    */
+    @Override
+    @Transactional
+    public ExpenseClaimResponseDTO requestReopenClaim(UUID claimId, UUID employeeId) {
+<span class="fc" id="L594">        log.info(&quot;Request reopen — claimId: {}, employeeId: {}&quot;, claimId, employeeId);</span>
+
+        // Verify ownership
+<span class="fc" id="L597">        ExpenseClaim claim = claimRepository.findByIdAndUserIdWithRelations(claimId, employeeId)</span>
+<span class="fc" id="L598">                .orElseThrow(() -&gt; new ResourceNotFoundException(</span>
+                        &quot;Claim not found or does not belong to this employee&quot;, claimId));
+
+        // Only REJECTED claims can be reopened
+<span class="fc bfc" id="L602" title="All 2 branches covered.">        if (claim.getStatus() != ClaimStatus.REJECTED) {</span>
+<span class="fc" id="L603">            throw new ConflictException(</span>
+                    &quot;Only REJECTED claims can be requested for reopening. Current status: &quot;
+<span class="fc" id="L605">                            + claim.getStatus());</span>
+        }
+
+        // Blocked claims cannot be reopened
+<span class="fc bfc" id="L609" title="All 2 branches covered.">        if (claim.isBlocked()) {</span>
+<span class="fc" id="L610">            throw new ConflictException(</span>
+                    &quot;This claim is blocked and cannot be reopened.&quot;);
+        }
+
+        // Change status — keep the existing reviewer and reviewedAt from the rejection
+<span class="fc" id="L615">        claim.setStatus(ClaimStatus.REQUEST_FOR_REOPENING);</span>
+
+        // Validate and persist
+<span class="fc" id="L618">        validateEntityOrThrow(claim);</span>
+<span class="fc" id="L619">        ExpenseClaim saved = claimRepository.save(claim);</span>
+
+<span class="fc" id="L621">        log.info(&quot;Claim {} status changed to REQUEST_FOR_REOPENING by employee {}&quot;,</span>
+                claimId, employeeId);
+
+<span class="fc" id="L624">        return claimMapper.toResponseDTO(saved);</span>
+    }
+
+    // ==================================================================
+    // Private helper methods
+    // ==================================================================
+
+    /**
+     * Rejects the claim if a duplicate already exists.
+     *
+     * &lt;p&gt;A claim is considered a duplicate when the same employee already has
+     * an &lt;b&gt;active&lt;/b&gt; claim (PENDING, APPROVED, or REQUEST_FOR_REOPENING)
+     * with the same {@code expenseType}, {@code expenseDate}, and {@code amount}.
+     * REJECTED claims are excluded — the employee may legitimately resubmit
+     * a corrected version of a rejected expense.&lt;/p&gt;
+     *
+     * @param employeeId the employee submitting the claim
+     * @param requestDTO the incoming claim details
+     * @throws ConflictException if an active duplicate claim already exists
+     */
+    private void rejectIfDuplicateClaim(UUID employeeId, ExpenseClaimRequestDTO requestDTO) {
+<span class="fc" id="L645">        boolean duplicate = claimRepository.existsDuplicateClaim(</span>
+                employeeId,
+<span class="fc" id="L647">                requestDTO.getExpenseType(),</span>
+<span class="fc" id="L648">                requestDTO.getExpenseDate(),</span>
+<span class="fc" id="L649">                requestDTO.getAmount());</span>
+
+<span class="fc bfc" id="L651" title="All 2 branches covered.">        if (duplicate) {</span>
+<span class="fc" id="L652">            log.warn(&quot;Duplicate claim detected — employee: {}, expenseType: {}, expenseDate: {}, amount: {}&quot;,</span>
+<span class="fc" id="L653">                    employeeId, requestDTO.getExpenseType(), requestDTO.getExpenseDate(), requestDTO.getAmount());</span>
+<span class="fc" id="L654">            throw new ConflictException(</span>
+<span class="fc" id="L655">                    String.format(&quot;Duplicate claim detected. You already have an active claim &quot;</span>
+                            + &quot;for %s on %s with amount ₹%s. &quot;
+                            + &quot;Please review your existing claims before submitting a new one.&quot;,
+<span class="fc" id="L658">                            requestDTO.getExpenseType(),</span>
+<span class="fc" id="L659">                            requestDTO.getExpenseDate(),</span>
+<span class="fc" id="L660">                            requestDTO.getAmount().toPlainString()));</span>
+        }
+<span class="fc" id="L662">    }</span>
+
+    /**
+     * Enforces the monthly claim limit policy.
+     *
+     * &lt;p&gt;Calculates the total approved claim amount for the given employee
+     * in the current calendar month. If the total already meets or exceeds
+     * the configured limit ({@code app.policy.monthly-claim-limit}),
+     * the new claim is rejected with a clear error message.&lt;/p&gt;
+     *
+     * @param employeeId the employee submitting the claim
+     * @param newClaimAmount the amount of the new claim being submitted
+     * @throws BadRequestException if the monthly limit has been reached
+     */
+    private void enforceMonthlyClaimLimit(UUID employeeId, BigDecimal newClaimAmount) {
+<span class="fc" id="L677">        YearMonth currentMonth = YearMonth.now();</span>
+<span class="fc" id="L678">        OffsetDateTime monthStart = currentMonth.atDay(1).atStartOfDay().atOffset(ZoneOffset.UTC);</span>
+<span class="fc" id="L679">        OffsetDateTime monthEnd = currentMonth.plusMonths(1).atDay(1).atStartOfDay().atOffset(ZoneOffset.UTC);</span>
+
+<span class="fc" id="L681">        BigDecimal approvedTotal = claimRepository.sumApprovedAmountByUserAndMonth(</span>
+                employeeId, monthStart, monthEnd);
+
+<span class="fc" id="L684">        log.info(&quot;Monthly claim check — employee: {}, month: {}, approvedTotal: {}, limit: {}, newClaimAmount: {}&quot;,</span>
+                employeeId, currentMonth, approvedTotal, monthlyClaimLimit, newClaimAmount);
+
+<span class="fc bfc" id="L687" title="All 2 branches covered.">        if (approvedTotal.compareTo(monthlyClaimLimit) &gt;= 0) {</span>
+<span class="fc" id="L688">            throw new BadRequestException(</span>
+<span class="fc" id="L689">                    String.format(&quot;Monthly reimbursement limit exceeded. &quot;</span>
+                            + &quot;Your approved claims for %s total ₹%s, &quot;
+                            + &quot;which has already reached the monthly policy limit of ₹%s. &quot;
+                            + &quot;No further claims can be submitted this month.&quot;,
+<span class="fc" id="L693">                            currentMonth, approvedTotal.toPlainString(), monthlyClaimLimit.toPlainString()));</span>
+        }
+
+<span class="fc" id="L696">        BigDecimal projectedTotal = approvedTotal.add(newClaimAmount);</span>
+<span class="fc bfc" id="L697" title="All 2 branches covered.">        if (projectedTotal.compareTo(monthlyClaimLimit) &gt; 0) {</span>
+<span class="fc" id="L698">            BigDecimal remainingAllowance = monthlyClaimLimit.subtract(approvedTotal);</span>
+<span class="fc" id="L699">            throw new BadRequestException(</span>
+<span class="fc" id="L700">                    String.format(&quot;Monthly reimbursement limit would be exceeded. &quot;</span>
+                            + &quot;Your approved claims for %s total ₹%s &quot;
+                            + &quot;and the policy limit is ₹%s. &quot;
+                            + &quot;You can only claim up to ₹%s more this month.&quot;,
+<span class="fc" id="L704">                            currentMonth, approvedTotal.toPlainString(),</span>
+<span class="fc" id="L705">                            monthlyClaimLimit.toPlainString(), remainingAllowance.toPlainString()));</span>
+        }
+<span class="fc" id="L707">    }</span>
+
+    /**
+     * Escapes SQL LIKE special characters ({@code %}, {@code _}, {@code \}) in
+     * user-supplied search input, then lower-cases and trims the result.
+     */
+    private String sanitizeLikePattern(String input) {
+<span class="fc" id="L714">        return input.trim().toLowerCase()</span>
+<span class="fc" id="L715">                .replace(&quot;\\&quot;, &quot;\\\\&quot;)</span>
+<span class="fc" id="L716">                .replace(&quot;%&quot;, &quot;\\%&quot;)</span>
+<span class="fc" id="L717">                .replace(&quot;_&quot;, &quot;\\_&quot;);</span>
+    }
+
+    /**
+     * Retrieves a claim by ID or throws a {@link ResourceNotFoundException}.
+     * Uses the eager-fetch query to avoid lazy-loading issues.
+     */
+    private ExpenseClaim findClaimOrThrow(UUID claimId) {
+<span class="fc" id="L725">        return claimRepository.findByIdWithRelations(claimId)</span>
+<span class="fc" id="L726">                .orElseThrow(() -&gt; {</span>
+<span class="fc" id="L727">                    log.warn(&quot;Claim not found: {}&quot;, claimId);</span>
+<span class="fc" id="L728">                    return new ResourceNotFoundException(&quot;ExpenseClaim&quot;, claimId);</span>
+                });
+    }
+
+    /**
+     * Retrieves an active user by ID, verifies ADMIN role, or throws.
+     */
+    private User findAdminOrThrow(UUID reviewerId) {
+<span class="fc" id="L736">        User user = findActiveUserOrThrow(reviewerId);</span>
+
+<span class="fc bfc" id="L738" title="All 2 branches covered.">        if (user.getRole() != UserRole.ADMIN) {</span>
+<span class="fc" id="L739">            log.warn(&quot;User {} attempted to review a claim but is not an ADMIN (role: {})&quot;,</span>
+<span class="fc" id="L740">                    reviewerId, user.getRole());</span>
+<span class="fc" id="L741">            throw new ForbiddenActionException(</span>
+                    &quot;Only users with ADMIN role can review expense claims&quot;);
+        }
+
+<span class="fc" id="L745">        return user;</span>
+    }
+
+    /**
+     * Retrieves a user by ID or throws.
+     */
+    private User findActiveUserOrThrow(UUID userId) {
+<span class="fc" id="L752">        return userRepository.findById(Objects.requireNonNull(userId, &quot;User ID must not be null&quot;))</span>
+<span class="fc" id="L753">                .orElseThrow(() -&gt; {</span>
+<span class="fc" id="L754">                    log.warn(&quot;User not found: {}&quot;, userId);</span>
+<span class="fc" id="L755">                    return new ResourceNotFoundException(&quot;User&quot;, userId);</span>
+                });
+    }
+
+    private void assertClaimIsReviewable(ExpenseClaim claim) {
+<span class="fc bfc" id="L760" title="All 2 branches covered.">        if (claim.getStatus() != ClaimStatus.PENDING</span>
+<span class="fc bfc" id="L761" title="All 2 branches covered.">                &amp;&amp; claim.getStatus() != ClaimStatus.REQUEST_FOR_REOPENING) {</span>
+<span class="fc" id="L762">            log.warn(&quot;Claim {} has already been reviewed (current status: {})&quot;,</span>
+<span class="fc" id="L763">                    claim.getId(), claim.getStatus());</span>
+<span class="fc" id="L764">            throw new ConflictException(</span>
+<span class="fc" id="L765">                    &quot;Claim has already been reviewed with status: &quot; + claim.getStatus()</span>
+                            + &quot;. Only PENDING or REQUEST_FOR_REOPENING claims can be reviewed.&quot;);
+        }
+<span class="fc" id="L768">    }</span>
+
+    /**
+     * Validates the entity using the {@link jakarta.validation.Validator} bean
+     * against the {@link in.dicepay.reimbursement.validation.ValidExpenseClaim}
+     * constraint.  Throws an {@link IllegalArgumentException} with a combined
+     * error message if any violation is found.
+     *
+     * &lt;p&gt;Enterprise pattern: validation rules are defined declaratively via
+     * annotations ({@code @ValidExpenseClaim} + {@code ExpenseClaimEntityValidator}),
+     * but triggered explicitly in the service layer — keeping the entity a clean
+     * persistence model while giving the service full control over when and how
+     * validation errors are surfaced.&lt;/p&gt;
+     */
+    private void validateEntityOrThrow(ExpenseClaim claim) {
+<span class="fc" id="L783">        Set&lt;ConstraintViolation&lt;ExpenseClaim&gt;&gt; violations = validator.validate(claim);</span>
+<span class="fc bfc" id="L784" title="All 2 branches covered.">        if (!violations.isEmpty()) {</span>
+<span class="fc" id="L785">            String errorMsg = violations.stream()</span>
+<span class="fc" id="L786">                    .map(ConstraintViolation::getMessage)</span>
+<span class="pc" id="L787">                    .reduce((a, b) -&gt; a + &quot;; &quot; + b)</span>
+<span class="fc" id="L788">                    .orElse(&quot;Unknown validation error&quot;);</span>
+<span class="fc" id="L789">            log.error(&quot;Entity validation failed for claim {}: {}&quot;,</span>
+<span class="pc bpc" id="L790" title="1 of 2 branches missed.">                    claim.getId() != null ? claim.getId() : &quot;new&quot;, errorMsg);</span>
+<span class="fc" id="L791">            throw new IllegalArgumentException(&quot;Claim validation failed: &quot; + errorMsg);</span>
+        }
+<span class="fc" id="L793">    }</span>
+
+    /**
+     * Validates the receipt file and pre-computes the storage path &lt;b&gt;without
+     * performing any disk I/O&lt;/b&gt;.  This allows the path to be persisted in
+     * the database first; the actual file write happens only after a
+     * successful DB flush — preventing orphan files when the transaction
+     * fails.
+     *
+     * &lt;p&gt;Following security best practices:&lt;/p&gt;
+     * &lt;ul&gt;
+     *   &lt;li&gt;File type is validated against an allow-list of MIME types&lt;/li&gt;
+     *   &lt;li&gt;File size is validated against a maximum threshold&lt;/li&gt;
+     *   &lt;li&gt;Original filename is discarded — a UUID-based name is generated
+     *       to prevent path traversal and name collisions&lt;/li&gt;
+     *   &lt;li&gt;Files are organised by employee ID subdirectory&lt;/li&gt;
+     * &lt;/ul&gt;
+     *
+     * @param file       the uploaded file
+     * @param employeeId the owning employee's ID (used for subdirectory)
+     * @return the relative path where the file &lt;i&gt;will be&lt;/i&gt; stored
+     * @throws FileValidationException if the file type or size is invalid
+     */
+    private String validateAndPrepareReceiptPath(MultipartFile file, UUID employeeId) {
+        // Validate file size
+<span class="fc bfc" id="L818" title="All 2 branches covered.">        if (file.getSize() &gt; MAX_FILE_SIZE_BYTES) {</span>
+<span class="fc" id="L819">            throw new FileValidationException(</span>
+                    &quot;Receipt file size exceeds the maximum allowed size of 5 MB&quot;);
+        }
+
+        // Validate content type
+<span class="fc" id="L824">        String contentType = file.getContentType();</span>
+<span class="fc bfc" id="L825" title="All 4 branches covered.">        if (contentType == null || !ALLOWED_CONTENT_TYPES.contains(contentType.toLowerCase())) {</span>
+<span class="fc" id="L826">            throw new FileValidationException(</span>
+                    &quot;Invalid file type. Allowed types: JPEG, PNG, GIF, WebP, PDF&quot;);
+        }
+
+        // Determine file extension from content type
+<span class="pc bpc" id="L831" title="1 of 6 branches missed.">        String extension = switch (contentType.toLowerCase()) {</span>
+<span class="fc" id="L832">            case &quot;image/jpeg&quot; -&gt; &quot;.jpg&quot;;</span>
+<span class="fc" id="L833">            case &quot;image/png&quot; -&gt; &quot;.png&quot;;</span>
+<span class="fc" id="L834">            case &quot;image/gif&quot; -&gt; &quot;.gif&quot;;</span>
+<span class="fc" id="L835">            case &quot;image/webp&quot; -&gt; &quot;.webp&quot;;</span>
+<span class="fc" id="L836">            case &quot;application/pdf&quot; -&gt; &quot;.pdf&quot;;</span>
+<span class="pc" id="L837">            default -&gt; &quot;&quot;;</span>
+        };
+
+        // Generate a UUID-based filename to prevent collisions and path traversal
+<span class="fc" id="L841">        String safeFileName = UUID.randomUUID() + extension;</span>
+
+        // Build the relative path (relative to storage root) for DB storage
+<span class="fc" id="L844">        String relativePath = receiptStorageDir.getFileName()</span>
+                + &quot;/&quot; + employeeId + &quot;/&quot; + safeFileName;
+
+<span class="fc" id="L847">        log.info(&quot;Pre-computed receipt path: {}&quot;, relativePath);</span>
+<span class="fc" id="L848">        return relativePath;</span>
+    }
+
+    /**
+     * Writes the receipt file to disk at the previously computed relative
+     * path.  This method is called &lt;b&gt;only after&lt;/b&gt; the DB row (containing
+     * the path reference) has been successfully flushed, ensuring no orphan
+     * files are created when the transaction fails.
+     *
+     * @param file         the uploaded file
+     * @param relativePath the pre-computed relative path (from
+     *                     {@link #validateAndPrepareReceiptPath})
+     * @throws FileStorageException if the file cannot be written to disk
+     */
+    private void writeReceiptToDisk(MultipartFile file, String relativePath) {
+<span class="fc" id="L863">        Path parentDir = receiptStorageDir.getParent();</span>
+<span class="pc bpc" id="L864" title="1 of 2 branches missed.">        if (parentDir == null) {</span>
+<span class="nc" id="L865">            throw new FileStorageException(&quot;Receipt storage directory has no parent — cannot store file&quot;);</span>
+        }
+<span class="fc" id="L867">        Path targetPath = parentDir.resolve(relativePath).normalize();</span>
+
+        try {
+<span class="fc" id="L870">            Files.createDirectories(targetPath.getParent());</span>
+<span class="fc" id="L871">            Files.copy(file.getInputStream(), targetPath, StandardCopyOption.REPLACE_EXISTING);</span>
+<span class="nc" id="L872">        } catch (IOException e) {</span>
+<span class="nc" id="L873">            log.error(&quot;Failed to store receipt file at {}: {}&quot;, relativePath, e.getMessage(), e);</span>
+<span class="nc" id="L874">            throw new FileStorageException(&quot;Failed to store receipt file. Please try again.&quot;);</span>
+<span class="fc" id="L875">        }</span>
+
+<span class="fc" id="L877">        log.info(&quot;Receipt stored at: {}&quot;, relativePath);</span>
+<span class="fc" id="L878">    }</span>
+
+    /*
+     * Adds the {@code other} specification to the {@code base} specification
+     * if {@code other} is not null.
+     */
+    private Specification&lt;ExpenseClaim&gt; addIfNotNull(Specification&lt;ExpenseClaim&gt; base,
+                                                     Specification&lt;ExpenseClaim&gt; other) {
+<span class="fc bfc" id="L886" title="All 2 branches covered.">        return other == null ? base : base.and(other);</span>
+    }
+
+    private BigDecimal getAggregateAmount(ExpenseClaimRepository.StatusAggregate aggregate) {
+<span class="fc bfc" id="L890" title="All 4 branches covered.">        return aggregate == null || aggregate.getTotalAmount() == null</span>
+<span class="fc" id="L891">                ? BigDecimal.ZERO</span>
+<span class="fc" id="L892">                : aggregate.getTotalAmount();</span>
+    }
+
+    private long getAggregateCount(ExpenseClaimRepository.StatusAggregate aggregate) {
+<span class="fc bfc" id="L896" title="All 2 branches covered.">        if (aggregate == null) {</span>
+<span class="fc" id="L897">            return 0L;</span>
+        }
+
+<span class="fc" id="L900">        Long count = aggregate.getCount();</span>
+<span class="fc bfc" id="L901" title="All 2 branches covered.">        return count == null ? 0L : count;</span>
+    }
+
+    // ==================================================================
+    // Inner exception classes for file operations
+    // ==================================================================
+
+    /**
+     * Thrown when a file fails validation checks (type, size).
+     * Maps to HTTP 400 Bad Request.
+     */
+    public static class FileValidationException extends BusinessException {
+        public FileValidationException(String message) {
+<span class="fc" id="L914">            super(message, HttpStatus.BAD_REQUEST);</span>
+<span class="fc" id="L915">        }</span>
+    }
+
+    /**
+     * Thrown when a file cannot be persisted to disk.
+     * Maps to HTTP 500 Internal Server Error.
+     */
+    public static class FileStorageException extends BusinessException {
+        public FileStorageException(String message) {
+<span class="fc" id="L924">            super(message, HttpStatus.INTERNAL_SERVER_ERROR);</span>
+<span class="fc" id="L925">        }</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.11.202310140853</span></div></body></html>

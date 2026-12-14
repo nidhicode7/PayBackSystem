@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>JwtProperties.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">Employee Expense Reimbursement System</a> &gt; <a href="index.source.html" class="el_package">in.dicepay.reimbursement.config</a> &gt; <span class="el_source">JwtProperties.java</span></div><h1>JwtProperties.java</h1><pre class="source lang-java linenums">package in.dicepay.reimbursement.config;
+
+import lombok.Getter;
+import lombok.Setter;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+
+/**
+ * Configuration properties for JWT token generation and validation.
+ *
+ * &lt;p&gt;Bound to the {@code app.jwt.*} namespace in {@code application.properties}.&lt;/p&gt;
+ * @author Nidhishaa
+ */
+@Getter
+@Setter
+@ConfigurationProperties(prefix = &quot;app.jwt&quot;)
+<span class="fc" id="L16">public class JwtProperties {</span>
+
+    /** Base64-encoded HMAC secret key for signing JWTs. */
+    private String secret;
+
+    /** Access token validity in milliseconds. Default: 15 minutes. */
+<span class="fc" id="L22">    private long accessTokenExpirationMs = 900_000L;</span>
+
+    /** Refresh token validity in milliseconds. Default: 7 days. */
+<span class="fc" id="L25">    private long refreshTokenExpirationMs = 604_800_000L;</span>
+
+    /** Cookie name used to store the refresh token. */
+<span class="fc" id="L28">    private String refreshTokenCookieName = &quot;refresh_token&quot;;</span>
+
+    /** Whether the refresh-token cookie should have the Secure flag. */
+<span class="fc" id="L31">    private boolean cookieSecure = false;</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.11.202310140853</span></div></body></html>

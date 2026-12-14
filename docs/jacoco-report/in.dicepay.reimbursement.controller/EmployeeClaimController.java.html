@@ -1,0 +1,463 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>EmployeeClaimController.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">Employee Expense Reimbursement System</a> &gt; <a href="index.source.html" class="el_package">in.dicepay.reimbursement.controller</a> &gt; <span class="el_source">EmployeeClaimController.java</span></div><h1>EmployeeClaimController.java</h1><pre class="source lang-java linenums">package in.dicepay.reimbursement.controller;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RequestPart;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
+
+import in.dicepay.reimbursement.dto.ExpenseClaimRequestDTO;
+import in.dicepay.reimbursement.dto.ExpenseClaimResponseDTO;
+import in.dicepay.reimbursement.dto.ExpenseClaimSearchCriteria;
+import in.dicepay.reimbursement.dto.ExpenseClaimSummaryDTO;
+import in.dicepay.reimbursement.dto.ExpenseDashboardSummaryDTO;
+import in.dicepay.reimbursement.enums.ClaimStatus;
+import in.dicepay.reimbursement.enums.ExpenseCategory;
+import in.dicepay.reimbursement.security.SecurityUtils;
+import in.dicepay.reimbursement.service.ExpenseClaimService;
+import in.dicepay.reimbursement.service.ReportService;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+
+/**
+ * REST controller for employee-level expense-claim operations.
+ *
+ * &lt;h3&gt;Endpoints&lt;/h3&gt;
+ * &lt;ul&gt;
+ * &lt;li&gt;{@code POST /claims} — Create a new expense claim (with optional receipt
+ * upload)&lt;/li&gt;
+ * &lt;li&gt;{@code GET  /claims/my} — List the logged-in employee's claims
+ * (paginated, filterable)&lt;/li&gt;
+ * &lt;li&gt;{@code GET  /claims/my/{claimId}} — Get detailed info for a single claim
+ * owned by the employee&lt;/li&gt;
+ * &lt;/ul&gt;
+ *
+ * &lt;ul&gt;
+ * &lt;li&gt;&lt;b&gt;Thin controller&lt;/b&gt; — delegates entirely to
+ * {@link ExpenseClaimService};
+ * no business logic here.&lt;/li&gt;
+ * &lt;li&gt;&lt;b&gt;Constructor injection&lt;/b&gt; — final field injected via Lombok
+ * {@code @RequiredArgsConstructor} for immutability and testability.&lt;/li&gt;
+ * &lt;li&gt;&lt;b&gt;Structured logging&lt;/b&gt; — logs incoming parameters for
+ * observability.&lt;/li&gt;
+ * &lt;li&gt;&lt;b&gt;Validation at the boundary&lt;/b&gt; — {@code @Valid} triggers Bean
+ * Validation
+ * on the request part; {@code @Validated} enables method-level constraint
+ * validation on path/query params.&lt;/li&gt;
+ * &lt;li&gt;&lt;b&gt;Multipart form data&lt;/b&gt; — claim creation accepts both JSON metadata
+ * and
+ * a binary receipt file in a single request using
+ * {@code multipart/form-data}.&lt;/li&gt;
+ * &lt;/ul&gt;
+ *
+ * &lt;h3&gt;Security note&lt;/h3&gt;
+ * &lt;p&gt;
+ * The authenticated employee's identity is extracted from the JWT token
+ * by the security filter chain and made available via
+ * {@link SecurityUtils#getAuthenticatedUserId()}. The service layer
+ * independently verifies the user exists and is active.
+ * &lt;/p&gt;
+ */
+<span class="fc" id="L83">@Slf4j</span>
+@Validated
+@RestController
+@RequestMapping(&quot;/claims&quot;)
+@RequiredArgsConstructor
+public class EmployeeClaimController {
+
+    private static final String DEFAULT_PAGE = &quot;0&quot;;
+    private static final String DEFAULT_SIZE = &quot;20&quot;;
+    private static final int MAX_PAGE_SIZE = 100;
+    private static final String DEFAULT_SORT_FIELD = &quot;createdAt&quot;;
+    private static final String DEFAULT_SORT_ORDER = &quot;desc&quot;;
+<span class="fc" id="L95">    private static final Set&lt;String&gt; ALLOWED_SORT_FIELDS = Set.of(</span>
+      &quot;id&quot;,
+      &quot;expenseType&quot;,
+      &quot;amount&quot;,
+      &quot;expenseDate&quot;,
+      &quot;status&quot;,
+      &quot;createdAt&quot;);
+
+    private final ExpenseClaimService expenseClaimService;
+    private final ReportService reportService;
+
+    // ==================================================================
+    // POST /claims — Create a new expense claim
+    // ==================================================================
+
+    /**
+    * Creates a new expense claim for the authenticated employee.
+    *
+    * &lt;p&gt;
+    * Accepts {@code multipart/form-data} with two parts:
+    * &lt;/p&gt;
+    * &lt;ul&gt;
+    * &lt;li&gt;{@code claim} — JSON object with claim details (validated)&lt;/li&gt;
+    * &lt;li&gt;{@code receipt} — optional binary file (JPEG, PNG, GIF, WebP, PDF; max 5
+    * MB)&lt;/li&gt;
+    * &lt;/ul&gt;
+    *
+    * &lt;p&gt;
+    * The claim always starts in {@code PENDING} status. The receipt file
+    * (if provided) is stored on the local filesystem and its path is saved
+    * in the database.
+    * &lt;/p&gt;
+    *
+    * @param requestDTO the claim details (validated via Bean Validation)
+    * @param receipt    optional receipt attachment
+    * @return 201 Created with the created claim DTO
+    */
+    @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity&lt;ExpenseClaimResponseDTO&gt; createClaim(
+      @Valid @RequestPart(&quot;claim&quot;) ExpenseClaimRequestDTO requestDTO,
+      @RequestPart(value = &quot;receipt&quot;, required = false) MultipartFile receipt) {
+
+<span class="fc" id="L137">    UUID userId = SecurityUtils.getAuthenticatedUserId();</span>
+
+<span class="fc" id="L139">    log.info(&quot;POST /claims — userId: {}, expenseType: {}, amount: {}&quot;,</span>
+<span class="fc" id="L140">        userId, requestDTO.getExpenseType(), requestDTO.getAmount());</span>
+
+<span class="fc" id="L142">    ExpenseClaimResponseDTO created = expenseClaimService.createClaim(requestDTO, receipt, userId);</span>
+
+<span class="fc" id="L144">    return ResponseEntity.status(HttpStatus.CREATED).body(created);</span>
+    }
+
+    // ==================================================================
+    // GET /claims/my — List employee's own claims
+    // ==================================================================
+
+    /**
+    * Returns a paginated list of claims submitted by the authenticated employee.
+    *
+    * &lt;p&gt;
+    * Supports optional filtering by {@code status} and pagination via
+    * {@code page} / {@code size} query parameters. Results are sorted by
+    * creation date (newest first) by default.
+    * &lt;/p&gt;
+    *
+    * &lt;p&gt;
+    * Business rule: claims are only visible to the submitter — the service
+    * layer enforces ownership by scoping the query to the employee's ID.
+    * &lt;/p&gt;
+    *
+    * @param status optional filter (PENDING, APPROVED, REJECTED,
+    *               REQUEST_FOR_REOPENING)
+    * @param page   zero-based page index (default 0)
+    * @param size   page size (default 20, max 100)
+    * @return 200 OK with a page of the employee's claim DTOs
+    */
+    @GetMapping(&quot;/my&quot;)
+    public ResponseEntity&lt;Page&lt;ExpenseClaimSummaryDTO&gt;&gt; getMyClaims(
+      @RequestParam(value = &quot;page&quot;, defaultValue = DEFAULT_PAGE) int page,
+      @RequestParam(value = &quot;size&quot;, defaultValue = DEFAULT_SIZE) int size,
+      @RequestParam(value = &quot;sortBy&quot;, required = false) List&lt;String&gt; sortBy,
+      @RequestParam(value = &quot;sortOrder&quot;, required = false) List&lt;String&gt; sortOrder,
+      @RequestParam(value = &quot;search&quot;, required = false) String search,
+      @RequestParam(value = &quot;status&quot;, required = false) ClaimStatus status,
+      @RequestParam(value = &quot;expenseType&quot;, required = false) ExpenseCategory expenseType,
+      @RequestParam(value = &quot;minAmount&quot;, required = false) BigDecimal minAmount,
+      @RequestParam(value = &quot;maxAmount&quot;, required = false) BigDecimal maxAmount,
+      @RequestParam(value = &quot;startDate&quot;, required = false) LocalDate startDate,
+      @RequestParam(value = &quot;endDate&quot;, required = false) LocalDate endDate) {
+
+<span class="fc" id="L185">    UUID userId = SecurityUtils.getAuthenticatedUserId();</span>
+
+<span class="fc" id="L187">    int clampedSize = Math.min(Math.max(size, 1), MAX_PAGE_SIZE);</span>
+
+<span class="fc" id="L189">    Sort sort = buildSort(sortBy, sortOrder);</span>
+
+<span class="fc" id="L191">    log.info(&quot;GET /claims/my — userId: {}, page: {}, size: {}, sort: {}, status: {}, expenseType: {}, search: {}&quot;,</span>
+<span class="fc" id="L192">        userId, page, clampedSize, sort, status, expenseType, search);</span>
+
+<span class="fc" id="L194">    Pageable pageable = PageRequest.of(</span>
+<span class="fc" id="L195">        Math.max(page, 0),</span>
+        clampedSize,
+<span class="fc" id="L197">        Objects.requireNonNull(sort, &quot;Sort must not be null&quot;));</span>
+
+    // Use criteria builder
+<span class="fc" id="L200">    ExpenseClaimSearchCriteria criteria = ExpenseClaimSearchCriteria.builder()</span>
+<span class="fc" id="L201">        .search(search)</span>
+<span class="fc" id="L202">        .status(status)</span>
+<span class="fc" id="L203">        .expenseType(expenseType)</span>
+<span class="fc" id="L204">        .minAmount(minAmount)</span>
+<span class="fc" id="L205">        .maxAmount(maxAmount)</span>
+<span class="fc" id="L206">        .startDate(startDate)</span>
+<span class="fc" id="L207">        .endDate(endDate)</span>
+<span class="fc" id="L208">        .build();</span>
+
+<span class="fc" id="L210">    Page&lt;ExpenseClaimSummaryDTO&gt; claims = expenseClaimService.getMyClaimsPage(userId, criteria, pageable);</span>
+
+<span class="fc" id="L212">    return ResponseEntity.ok(claims);</span>
+    }
+
+    // ==================================================================
+    // GET /claims/my/{claimId} — Get detailed claim info
+    // ==================================================================
+
+    /**
+    * Returns detailed information for a single claim owned by the authenticated
+    * employee.
+    *
+    * &lt;p&gt;
+    * Business rules:
+    * &lt;/p&gt;
+    * &lt;ul&gt;
+    * &lt;li&gt;Claims are only visible to the submitter — returns 404 if the claim
+    * does not belong to this employee (prevents IDOR)&lt;/li&gt;
+    * &lt;li&gt;Admin comments are shown only if the claim has been reviewed
+    * (status is APPROVED, REJECTED, or REQUEST_FOR_REOPENING — not PENDING)&lt;/li&gt;
+    * &lt;/ul&gt;
+    *
+    * @param claimId the claim's UUID
+    * @return 200 OK with the claim DTO, or 404 if not found or not owned
+    */
+    @GetMapping(&quot;/my/{claimId}&quot;)
+    public ResponseEntity&lt;ExpenseClaimResponseDTO&gt; getMyClaimById(
+      @PathVariable UUID claimId) {
+
+<span class="fc" id="L240">    UUID userId = SecurityUtils.getAuthenticatedUserId();</span>
+
+<span class="fc" id="L242">    log.info(&quot;GET /claims/my/{} — userId: {}&quot;, claimId, userId);</span>
+
+<span class="fc" id="L244">    ExpenseClaimResponseDTO claim = expenseClaimService.getMyClaimById(claimId, userId);</span>
+
+<span class="fc" id="L246">    return ResponseEntity.ok(claim);</span>
+    }
+
+    // ==================================================================
+    // GET /claims/my/summary — Dashboard summary
+    // ==================================================================
+
+    /**
+    * Returns dashboard summary metrics for the authenticated employee.
+    *
+    * @return 200 OK with summary totals and monthly aggregates
+    */
+    @GetMapping(&quot;/my/summary&quot;)
+    public ResponseEntity&lt;ExpenseDashboardSummaryDTO&gt; getMyDashboardSummary() {
+<span class="fc" id="L260">    UUID userId = SecurityUtils.getAuthenticatedUserId();</span>
+
+<span class="fc" id="L262">    log.info(&quot;GET /claims/my/summary — userId: {}&quot;, userId);</span>
+
+<span class="fc" id="L264">    ExpenseDashboardSummaryDTO summary = expenseClaimService.getMyDashboardSummary(userId);</span>
+<span class="fc" id="L265">    return ResponseEntity.ok(summary);</span>
+    }
+
+    private Sort buildSort(List&lt;String&gt; sortBy, List&lt;String&gt; sortOrder) {
+<span class="pc bpc" id="L269" title="1 of 4 branches missed.">    List&lt;String&gt; requestedFields = (sortBy == null || sortBy.isEmpty())</span>
+<span class="fc" id="L270">        ? List.of(DEFAULT_SORT_FIELD)</span>
+<span class="fc" id="L271">        : sortBy;</span>
+
+<span class="fc" id="L273">    List&lt;Sort.Order&gt; orders = new ArrayList&lt;&gt;();</span>
+
+<span class="fc bfc" id="L275" title="All 2 branches covered.">    for (int i = 0; i &lt; requestedFields.size(); i++) {</span>
+<span class="fc" id="L276">      String field = requestedFields.get(i);</span>
+<span class="fc bfc" id="L277" title="All 2 branches covered.">      if (!ALLOWED_SORT_FIELDS.contains(field)) {</span>
+<span class="fc" id="L278">        continue;</span>
+      }
+
+<span class="fc" id="L281">      Sort.Direction direction = resolveDirection(sortOrder, i);</span>
+<span class="fc" id="L282">      orders.add(new Sort.Order(direction,</span>
+<span class="fc" id="L283">          Objects.requireNonNull(field, &quot;Sort field must not be null&quot;)));</span>
+    }
+
+<span class="fc bfc" id="L286" title="All 2 branches covered.">    if (orders.isEmpty()) {</span>
+<span class="fc" id="L287">      orders.add(new Sort.Order(resolveDirection(sortOrder, 0), DEFAULT_SORT_FIELD));</span>
+    }
+
+<span class="fc" id="L290">    return Sort.by(orders);</span>
+    }
+
+    private Sort.Direction resolveDirection(List&lt;String&gt; sortOrder, int index) {
+<span class="pc bpc" id="L294" title="1 of 4 branches missed.">    if (sortOrder == null || sortOrder.isEmpty()) {</span>
+<span class="fc" id="L295">      return Sort.Direction.fromOptionalString(DEFAULT_SORT_ORDER)</span>
+<span class="fc" id="L296">          .orElse(Sort.Direction.DESC);</span>
+    }
+
+<span class="fc bfc" id="L299" title="All 2 branches covered.">    String candidate = sortOrder.size() == 1</span>
+<span class="fc" id="L300">        ? sortOrder.get(0)</span>
+<span class="fc" id="L301">        : sortOrder.get(Math.min(index, sortOrder.size() - 1));</span>
+
+<span class="fc" id="L303">    return Sort.Direction</span>
+<span class="fc" id="L304">        .fromOptionalString(Objects.requireNonNull(candidate,</span>
+            &quot;Sort order candidate must not be null&quot;))
+<span class="fc" id="L306">        .orElse(Sort.Direction.fromOptionalString(DEFAULT_SORT_ORDER)</span>
+<span class="fc" id="L307">            .orElse(Sort.Direction.DESC));</span>
+    }
+
+    // ==================================================================
+    // PUT /claims/my/{claimId} — Update an existing expense claim
+    // ==================================================================
+
+    /**
+    * Updates an existing expense claim for the authenticated employee.
+    *
+    * &lt;p&gt;
+    * Accepts {@code multipart/form-data} with two parts:
+    * &lt;/p&gt;
+    * &lt;ul&gt;
+    * &lt;li&gt;{@code claim} — JSON object with updated claim details (validated)&lt;/li&gt;
+    * &lt;li&gt;{@code receipt} — optional binary file to replace the receipt&lt;/li&gt;
+    * &lt;/ul&gt;
+    *
+    * @param claimId    the claim's UUID
+    * @param requestDTO the updated claim details
+    * @param receipt    optional new receipt file
+    * @return 200 OK with the updated claim DTO
+    */
+    @PutMapping(value = &quot;/my/{claimId}&quot;, consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity&lt;ExpenseClaimResponseDTO&gt; updateClaim(
+      @PathVariable UUID claimId,
+      @Valid @RequestPart(&quot;claim&quot;) ExpenseClaimRequestDTO requestDTO,
+      @RequestPart(value = &quot;receipt&quot;, required = false) MultipartFile receipt) {
+
+<span class="fc" id="L336">    UUID userId = SecurityUtils.getAuthenticatedUserId();</span>
+
+<span class="fc" id="L338">    log.info(&quot;PUT /claims/my/{} - userId: {}&quot;, claimId, userId);</span>
+<span class="fc" id="L339">    ExpenseClaimResponseDTO updatedClaim = expenseClaimService.updateClaimResponseDTO(claimId, requestDTO,</span>
+        receipt, userId);
+
+<span class="fc" id="L342">    return ResponseEntity.ok(updatedClaim);</span>
+    }
+
+    // ==================================================================
+    // DELETE /claims/my/{claimId} — Delete an existing expense claim
+    // ==================================================================
+
+    /**
+    * Deletes an expense claim owned by the authenticated employee.
+    *
+    * &lt;p&gt;
+    * Business rule: claims can only be deleted by the employee who submitted them.
+    * &lt;/p&gt;
+    *
+    * @param claimId the claim's UUID
+    * @return 204 No Content on success
+    */
+    @DeleteMapping(&quot;/my/{claimId}&quot;)
+    public ResponseEntity&lt;Void&gt; deleteClaim(
+      @PathVariable UUID claimId) {
+
+<span class="fc" id="L363">    UUID userId = SecurityUtils.getAuthenticatedUserId();</span>
+
+<span class="fc" id="L365">    log.info(&quot;DELETE /claims/my/{} - userId: {}&quot;, claimId, userId);</span>
+
+<span class="fc" id="L367">    expenseClaimService.deleteClaim(claimId, userId);</span>
+
+<span class="fc" id="L369">    return ResponseEntity.noContent().build();</span>
+    }
+
+    // ==================================================================
+    // PUT /claims/my/{claimId}/request-reopen — Request reopening
+    // ==================================================================
+
+    /**
+    * Requests reopening of a REJECTED expense claim.
+    *
+    * &lt;p&gt;
+    * Business rules:
+    * &lt;/p&gt;
+    * &lt;ul&gt;
+    * &lt;li&gt;Only the claim owner can request reopening&lt;/li&gt;
+    * &lt;li&gt;Only REJECTED claims can be requested for reopening&lt;/li&gt;
+    * &lt;li&gt;Sets status to REQUEST_FOR_REOPENING, preserving the reviewer
+    * info from the original rejection&lt;/li&gt;
+    * &lt;/ul&gt;
+    *
+    * @param claimId the claim's UUID
+    * @return 200 OK with the updated claim DTO
+    */
+    @PutMapping(&quot;/my/{claimId}/request-reopen&quot;)
+    public ResponseEntity&lt;ExpenseClaimResponseDTO&gt; requestReopenClaim(
+      @PathVariable UUID claimId) {
+
+<span class="fc" id="L396">    UUID userId = SecurityUtils.getAuthenticatedUserId();</span>
+
+<span class="fc" id="L398">    log.info(&quot;PUT /claims/my/{}/request-reopen — userId: {}&quot;, claimId, userId);</span>
+
+<span class="fc" id="L400">    ExpenseClaimResponseDTO claim = expenseClaimService.requestReopenClaim(claimId, userId);</span>
+
+<span class="fc" id="L402">    return ResponseEntity.ok(claim);</span>
+    }
+
+    // ==================================================================
+    // POST /claims/my/export — Export employee's claims to email
+    // ==================================================================
+
+    /**
+    * Generates a CSV report of the employee's claims and sends it via email.
+    *
+    * &lt;p&gt;
+    * Business rules:
+    * &lt;/p&gt;
+    * &lt;ul&gt;
+    * &lt;li&gt;Only includes claims belonging to the authenticated employee&lt;/li&gt;
+    * &lt;li&gt;Email is sent to the authenticated user's registered email address&lt;/li&gt;
+    * &lt;li&gt;Supports filtering by status, category, amount range, date range, and search term&lt;/li&gt;
+    * &lt;/ul&gt;
+    *
+    * @param search optional search term
+    * @param status optional status filter (PENDING, APPROVED, REJECTED,
+    *               REQUEST_FOR_REOPENING)
+    * @param expenseType optional expense category filter
+    * @param minAmount optional minimum amount filter
+    * @param maxAmount optional maximum amount filter
+    * @param startDate optional start date filter
+    * @param endDate optional end date filter
+    * @return 200 OK with success message
+    */
+    @PostMapping(&quot;/my/export&quot;)
+    public ResponseEntity&lt;?&gt; exportMyClaims(
+      @RequestParam(value = &quot;search&quot;, required = false) String search,
+      @RequestParam(value = &quot;status&quot;, required = false) ClaimStatus status,
+      @RequestParam(value = &quot;expenseType&quot;, required = false) ExpenseCategory expenseType,
+      @RequestParam(value = &quot;minAmount&quot;, required = false) BigDecimal minAmount,
+      @RequestParam(value = &quot;maxAmount&quot;, required = false) BigDecimal maxAmount,
+      @RequestParam(value = &quot;startDate&quot;, required = false) LocalDate startDate,
+      @RequestParam(value = &quot;endDate&quot;, required = false) LocalDate endDate) {
+
+<span class="fc" id="L441">    UUID userId = SecurityUtils.getAuthenticatedUserId();</span>
+
+<span class="fc" id="L443">    log.info(&quot;POST /claims/my/export — userId: {}, status: {}, expenseType: {}, search: {}&quot;,</span>
+        userId, status, expenseType, search);
+
+<span class="fc" id="L446">    ExpenseClaimSearchCriteria criteria = ExpenseClaimSearchCriteria.builder()</span>
+<span class="fc" id="L447">        .search(search)</span>
+<span class="fc" id="L448">        .status(status)</span>
+<span class="fc" id="L449">        .expenseType(expenseType)</span>
+<span class="fc" id="L450">        .minAmount(minAmount)</span>
+<span class="fc" id="L451">        .maxAmount(maxAmount)</span>
+<span class="fc" id="L452">        .startDate(startDate)</span>
+<span class="fc" id="L453">        .endDate(endDate)</span>
+<span class="fc" id="L454">        .build();</span>
+
+<span class="fc" id="L456">    reportService.emailEmployeeClaimsCsvReport(userId, null, criteria);</span>
+
+<span class="fc" id="L458">    return ResponseEntity.ok(java.util.Map.of(</span>
+        &quot;message&quot;,
+        &quot;Your expense report is being generated and will be sent to your email shortly&quot;));
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.11.202310140853</span></div></body></html>

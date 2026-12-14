@@ -1,0 +1,165 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>ExpenseClaimSpecifications.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">Employee Expense Reimbursement System</a> &gt; <a href="index.source.html" class="el_package">in.dicepay.reimbursement.repository.spec</a> &gt; <span class="el_source">ExpenseClaimSpecifications.java</span></div><h1>ExpenseClaimSpecifications.java</h1><pre class="source lang-java linenums">package in.dicepay.reimbursement.repository.spec;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.util.UUID;
+
+import jakarta.persistence.criteria.JoinType;
+
+import org.springframework.data.jpa.domain.Specification;
+
+import in.dicepay.reimbursement.enums.ClaimStatus;
+import in.dicepay.reimbursement.enums.ExpenseCategory;
+import in.dicepay.reimbursement.model.ExpenseClaim;
+
+/**
+ * Specification builder for dynamic claim queries.
+ */
+public final class ExpenseClaimSpecifications {
+
+    private ExpenseClaimSpecifications() {
+    }
+
+    /**
+     * Eagerly fetches the {@code user} and {@code reviewedBy} associations
+     * to avoid N+1 selects. Should only be applied to the data query,
+     * not the count query — Spring handles this automatically when
+     * using {@code JpaSpecificationExecutor.findAll(Specification, Pageable)}.
+     */
+    public static Specification&lt;ExpenseClaim&gt; fetchRelations() {
+<span class="fc" id="L31">        return (root, query, cb) -&gt; {</span>
+            // Only apply fetch joins on the data query, not the count query
+<span class="fc bfc" id="L33" title="All 6 branches covered.">            if (query != null &amp;&amp; query.getResultType() != Long.class &amp;&amp; query.getResultType() != long.class) {</span>
+<span class="fc" id="L34">                root.fetch(&quot;user&quot;, JoinType.LEFT);</span>
+<span class="fc" id="L35">                root.fetch(&quot;reviewedBy&quot;, JoinType.LEFT);</span>
+            }
+<span class="fc" id="L37">            return cb.conjunction();</span>
+        };
+    }
+
+    public static Specification&lt;ExpenseClaim&gt; belongsToUser(UUID userId) {
+<span class="fc" id="L42">        return (root, query, cb) -&gt; cb.equal(root.get(&quot;user&quot;).get(&quot;id&quot;), userId);</span>
+    }
+
+    public static Specification&lt;ExpenseClaim&gt; status(ClaimStatus status) {
+<span class="fc bfc" id="L46" title="All 2 branches covered.">        if (status == null) {</span>
+<span class="fc" id="L47">            return null;</span>
+        }
+<span class="fc" id="L49">        return (root, query, cb) -&gt; cb.equal(root.get(&quot;status&quot;), status);</span>
+    }
+
+    public static Specification&lt;ExpenseClaim&gt; expenseType(ExpenseCategory expenseType) {
+<span class="fc bfc" id="L53" title="All 2 branches covered.">        if (expenseType == null) {</span>
+<span class="fc" id="L54">            return null;</span>
+        }
+<span class="fc" id="L56">        return (root, query, cb) -&gt; cb.equal(root.get(&quot;expenseType&quot;), expenseType);</span>
+    }
+
+    public static Specification&lt;ExpenseClaim&gt; amountRange(BigDecimal minAmount, BigDecimal maxAmount) {
+<span class="fc bfc" id="L60" title="All 4 branches covered.">        if (minAmount == null &amp;&amp; maxAmount == null) {</span>
+<span class="fc" id="L61">            return null;</span>
+        }
+
+<span class="fc" id="L64">        return (root, query, cb) -&gt; {</span>
+<span class="fc bfc" id="L65" title="All 4 branches covered.">            if (minAmount != null &amp;&amp; maxAmount != null) {</span>
+<span class="fc" id="L66">                return cb.between(root.get(&quot;amount&quot;), minAmount, maxAmount);</span>
+            }
+<span class="fc bfc" id="L68" title="All 2 branches covered.">            if (minAmount != null) {</span>
+<span class="fc" id="L69">                return cb.greaterThanOrEqualTo(root.get(&quot;amount&quot;), minAmount);</span>
+            }
+<span class="fc" id="L71">            return cb.lessThanOrEqualTo(root.get(&quot;amount&quot;), maxAmount);</span>
+        };
+    }
+
+    public static Specification&lt;ExpenseClaim&gt; expenseDateRange(LocalDate startDate, LocalDate endDate) {
+<span class="fc bfc" id="L76" title="All 4 branches covered.">        if (startDate == null &amp;&amp; endDate == null) {</span>
+<span class="fc" id="L77">            return null;</span>
+        }
+
+<span class="fc" id="L80">        return (root, query, cb) -&gt; {</span>
+<span class="fc bfc" id="L81" title="All 4 branches covered.">            if (startDate != null &amp;&amp; endDate != null) {</span>
+<span class="fc" id="L82">                return cb.between(root.get(&quot;expenseDate&quot;), startDate, endDate);</span>
+            }
+<span class="fc bfc" id="L84" title="All 2 branches covered.">            if (startDate != null) {</span>
+<span class="fc" id="L85">                return cb.greaterThanOrEqualTo(root.get(&quot;expenseDate&quot;), startDate);</span>
+            }
+<span class="fc" id="L87">            return cb.lessThanOrEqualTo(root.get(&quot;expenseDate&quot;), endDate);</span>
+        };
+    }
+
+    /**
+     * Filters claims by the submission (createdAt) date range.
+     */
+    public static Specification&lt;ExpenseClaim&gt; createdAtRange(OffsetDateTime from, OffsetDateTime to) {
+<span class="fc bfc" id="L95" title="All 4 branches covered.">        if (from == null &amp;&amp; to == null) {</span>
+<span class="fc" id="L96">            return null;</span>
+        }
+
+<span class="fc" id="L99">        return (root, query, cb) -&gt; {</span>
+<span class="fc bfc" id="L100" title="All 4 branches covered.">            if (from != null &amp;&amp; to != null) {</span>
+<span class="fc" id="L101">                return cb.between(root.get(&quot;createdAt&quot;), from, to);</span>
+            }
+<span class="fc bfc" id="L103" title="All 2 branches covered.">            if (from != null) {</span>
+<span class="fc" id="L104">                return cb.greaterThanOrEqualTo(root.get(&quot;createdAt&quot;), from);</span>
+            }
+<span class="fc" id="L106">            return cb.lessThanOrEqualTo(root.get(&quot;createdAt&quot;), to);</span>
+        };
+    }
+
+    /**
+     * Searches across employee name, title, description, and claim ID.
+     * The search pattern should already be sanitized for LIKE.
+     */
+    public static Specification&lt;ExpenseClaim&gt; search(String searchTerm) {
+<span class="fc bfc" id="L115" title="All 4 branches covered.">        if (searchTerm == null || searchTerm.trim().isEmpty()) {</span>
+<span class="fc" id="L116">            return null;</span>
+        }
+
+<span class="fc" id="L119">        String trimmed = searchTerm.trim();</span>
+
+<span class="fc" id="L121">        return (root, query, cb) -&gt; {</span>
+<span class="fc" id="L122">            String pattern = &quot;%&quot; + trimmed.toLowerCase() + &quot;%&quot;;</span>
+
+            try {
+<span class="fc" id="L125">                UUID id = UUID.fromString(trimmed);</span>
+<span class="fc" id="L126">                return cb.equal(root.get(&quot;id&quot;), id);</span>
+<span class="fc" id="L127">            } catch (IllegalArgumentException ignored) {</span>
+<span class="fc" id="L128">                return cb.or(</span>
+<span class="fc" id="L129">                        cb.like(cb.lower(root.get(&quot;title&quot;)), pattern),</span>
+<span class="fc" id="L130">                        cb.like(cb.lower(root.get(&quot;description&quot;)), pattern),</span>
+<span class="fc" id="L131">                        cb.like(cb.lower(root.get(&quot;user&quot;).get(&quot;name&quot;)), pattern)</span>
+                );
+            }
+        };
+    }
+
+    /**
+     * Combines all filter criteria from an {@link AdminClaimFilterCriteria}
+     * into a single Specification, including fetch joins for relations.
+     */
+    public static Specification&lt;ExpenseClaim&gt; fromAdminCriteria(
+            ClaimStatus status,
+            ExpenseCategory expenseType,
+            BigDecimal minAmount,
+            BigDecimal maxAmount,
+            LocalDate startDate,
+            LocalDate endDate,
+            String searchTerm) {
+
+<span class="fc" id="L150">        Specification&lt;ExpenseClaim&gt; spec = Specification.where(fetchRelations());</span>
+<span class="fc" id="L151">        spec = addIfNotNull(spec, status(status));</span>
+<span class="fc" id="L152">        spec = addIfNotNull(spec, expenseType(expenseType));</span>
+<span class="fc" id="L153">        spec = addIfNotNull(spec, amountRange(minAmount, maxAmount));</span>
+<span class="fc" id="L154">        spec = addIfNotNull(spec, expenseDateRange(startDate, endDate));</span>
+<span class="fc" id="L155">        spec = addIfNotNull(spec, search(searchTerm));</span>
+<span class="fc" id="L156">        return spec;</span>
+    }
+
+    private static Specification&lt;ExpenseClaim&gt; addIfNotNull(
+            Specification&lt;ExpenseClaim&gt; base,
+            Specification&lt;ExpenseClaim&gt; other) {
+<span class="fc bfc" id="L162" title="All 2 branches covered.">        return other == null ? base : base.and(other);</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.11.202310140853</span></div></body></html>

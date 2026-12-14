@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>WebSecurityConfig.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">Employee Expense Reimbursement System</a> &gt; <a href="index.source.html" class="el_package">in.dicepay.reimbursement.config</a> &gt; <span class="el_source">WebSecurityConfig.java</span></div><h1>WebSecurityConfig.java</h1><pre class="source lang-java linenums">package in.dicepay.reimbursement.config;
+
+import jakarta.servlet.DispatcherType;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
+import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.web.cors.CorsConfigurationSource;
+
+import in.dicepay.reimbursement.security.JwtAuthFilter;
+
+/**
+ * Security Configuration for the application.
+ * Configures Spring Security with:
+ * - JWT-based stateless authentication
+ * - CSRF protection disabled (for REST APIs)
+ * - Public endpoints: /auth/login, /auth/register
+ * - All other endpoints require authentication
+ * - BCrypt password encoding
+ * @author Nidhishaa
+ */
+@Configuration(proxyBeanMethods = false)
+@EnableWebSecurity
+public class WebSecurityConfig {
+
+<span class="fc" id="L35">    private static final Logger log = LoggerFactory.getLogger(WebSecurityConfig.class);</span>
+
+    private final JwtAuthFilter jwtAuthFilter;
+
+<span class="fc" id="L39">    public WebSecurityConfig(JwtAuthFilter jwtAuthFilter) {</span>
+<span class="fc" id="L40">        this.jwtAuthFilter = jwtAuthFilter;</span>
+<span class="fc" id="L41">    }</span>
+
+    /**
+     * Defines the security filter chain.
+     *
+     * Configuration:
+     * 1. Disables CSRF (appropriate for stateless REST APIs)
+     * 2. Enables JWT authentication filter before UsernamePasswordAuthenticationFilter
+     * 3. Configures stateless session management (no session cookies)
+     * 4. Permits public access to auth endpoints
+     * 5. Requires authentication for all other endpoints
+     * 6. Disables form login and HTTP basic auth
+     *
+     * @param http HttpSecurity configuration object
+     * @return Configured SecurityFilterChain
+     */
+    @Bean
+    public SecurityFilterChain filterChain(HttpSecurity http, CorsConfigurationSource corsConfigurationSource) throws Exception {
+<span class="nc" id="L59">        http</span>
+                // Enable CORS with configuration from CorsConfigurationSource
+<span class="nc" id="L61">                .cors(cors -&gt; cors.configurationSource(corsConfigurationSource))</span>
+
+                // Disable CSRF for REST APIs (clients send tokens, not session cookies)
+<span class="nc" id="L64">                .csrf(csrf -&gt; csrf.disable())</span>
+
+                // Configure session management as STATELESS (no session cookies)
+<span class="nc" id="L67">                .sessionManagement(session -&gt; session</span>
+<span class="nc" id="L68">                        .sessionCreationPolicy(SessionCreationPolicy.STATELESS)</span>
+                )
+
+                // Configure authorization
+<span class="nc" id="L72">                .authorizeHttpRequests(auth -&gt; auth</span>
+                        // Allow ASYNC &amp; ERROR dispatches (needed for StreamingResponseBody CSV export)
+<span class="nc" id="L74">                        .dispatcherTypeMatchers(DispatcherType.ASYNC, DispatcherType.ERROR).permitAll()</span>
+
+                        // Allow CORS preflight requests
+<span class="nc" id="L77">                        .requestMatchers(HttpMethod.OPTIONS, &quot;/**&quot;).permitAll()</span>
+
+                        // Public endpoints - no authentication required
+<span class="nc" id="L80">                        .requestMatchers(&quot;/auth/login&quot;, &quot;/auth/register&quot;, &quot;/auth/logout&quot;, &quot;/auth/refresh&quot;, &quot;/auth/admin/login&quot;).permitAll()</span>
+                        
+                        // 2FA endpoints - no authentication required
+<span class="nc" id="L83">                        .requestMatchers(&quot;/auth/login-2fa&quot;, &quot;/auth/admin/login-2fa&quot;, &quot;/auth/verify-otp&quot;).permitAll()</span>
+
+                        // Swagger UI &amp; OpenAPI docs
+<span class="nc" id="L86">                        .requestMatchers(&quot;/swagger-ui/**&quot;, &quot;/swagger-ui.html&quot;, &quot;/v3/api-docs/**&quot;).permitAll()</span>
+
+                        // Actuator health endpoint — used by Docker/Rancher health checks
+<span class="nc" id="L89">                        .requestMatchers(&quot;/actuator/health&quot;).permitAll()</span>
+
+                        // Admin endpoints — only ADMIN role allowed
+<span class="nc" id="L92">                        .requestMatchers(&quot;/admin/**&quot;).hasRole(&quot;ADMIN&quot;)</span>
+
+                        // All other endpoints require authentication
+<span class="nc" id="L95">                        .anyRequest().authenticated()</span>
+                )
+
+                // Add JWT filter before username/password filter
+<span class="nc" id="L99">                .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class)</span>
+
+                // Disable form login (using JWT instead)
+<span class="nc" id="L102">                .formLogin(form -&gt; form.disable())</span>
+
+                // Disable HTTP basic authentication (using JWT instead)
+<span class="nc" id="L105">                .httpBasic(basic -&gt; basic.disable());</span>
+
+<span class="nc" id="L107">        log.info(&quot;Security filter chain configured — stateless JWT auth, CORS enabled, CSRF disabled&quot;);</span>
+<span class="nc" id="L108">        return http.build();</span>
+    }
+
+    /**
+     * Password encoder bean using BCrypt.
+     * BCrypt automatically handles salt generation and is suitable for production use.
+     *
+     * Password strength: Uses default strength of 10
+     *
+     * @return BCryptPasswordEncoder instance
+     */
+    @Bean
+    public PasswordEncoder passwordEncoder() {
+<span class="fc" id="L121">        log.info(&quot;Initialising BCryptPasswordEncoder (default strength: 10)&quot;);</span>
+<span class="fc" id="L122">        return new BCryptPasswordEncoder();</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.11.202310140853</span></div></body></html>

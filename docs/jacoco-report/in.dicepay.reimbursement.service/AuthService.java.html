@@ -1,0 +1,372 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>AuthService.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">Employee Expense Reimbursement System</a> &gt; <a href="index.source.html" class="el_package">in.dicepay.reimbursement.service</a> &gt; <span class="el_source">AuthService.java</span></div><h1>AuthService.java</h1><pre class="source lang-java linenums">package in.dicepay.reimbursement.service;
+
+import in.dicepay.reimbursement.config.AdminProperties;
+import in.dicepay.reimbursement.dto.*;
+import in.dicepay.reimbursement.common.InvalidCredentialsException;
+import in.dicepay.reimbursement.common.ResourceAlreadyExistsException;
+import in.dicepay.reimbursement.enums.UserRole;
+import in.dicepay.reimbursement.model.User;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import in.dicepay.reimbursement.repository.UserRepository;
+import in.dicepay.reimbursement.util.JwtUtil;
+import in.dicepay.reimbursement.util.OtpUtil;
+
+import java.util.UUID;
+
+/**
+ * Authentication service for user registration and login.
+ *
+ * &lt;h3&gt;Two-token strategy&lt;/h3&gt;
+ * &lt;ul&gt;
+ *   &lt;li&gt;{@code login()} and {@code adminLogin()} return an {@link AuthResponse}
+ *       containing &lt;b&gt;both&lt;/b&gt; the access token and refresh token. The controller
+ *       is responsible for putting the access token in the body and the refresh
+ *       token in an HttpOnly cookie.&lt;/li&gt;
+ *   &lt;li&gt;{@code refreshTokens()} validates a refresh token and issues a fresh
+ *       pair of tokens (token rotation).&lt;/li&gt;
+ * &lt;/ul&gt;
+ * @author Nidhishaa
+ */
+@Service
+@SuppressWarnings(&quot;null&quot;)
+public class AuthService {
+
+<span class="fc" id="L39">    private static final Logger log = LoggerFactory.getLogger(AuthService.class);</span>
+
+    private final UserRepository userRepository;
+    private final JwtUtil jwtUtil;
+    private final PasswordEncoder passwordEncoder;
+    private final OtpCacheService otpCacheService;
+    private final OtpUtil otpUtil;
+    private final AdminProperties adminProperties;
+
+    public AuthService(UserRepository userRepository, JwtUtil jwtUtil, PasswordEncoder passwordEncoder,
+<span class="fc" id="L49">                       OtpCacheService otpCacheService, OtpUtil otpUtil, AdminProperties adminProperties) {</span>
+<span class="fc" id="L50">        this.userRepository = userRepository;</span>
+<span class="fc" id="L51">        this.jwtUtil = jwtUtil;</span>
+<span class="fc" id="L52">        this.passwordEncoder = passwordEncoder;</span>
+<span class="fc" id="L53">        this.otpCacheService = otpCacheService;</span>
+<span class="fc" id="L54">        this.otpUtil = otpUtil;</span>
+<span class="fc" id="L55">        this.adminProperties = adminProperties;</span>
+<span class="fc" id="L56">    }</span>
+
+    /**
+     * Registers a new user with EMPLOYEE role.
+     *
+     * &lt;p&gt;The method is transactional to make the check-then-insert atomic.
+     * A concurrent duplicate is still caught by the DB unique constraint
+     * and translated to a clean 409 response.&lt;/p&gt;
+     */
+    @Transactional
+    public RegisterResponse register(RegisterRequest registerRequest) {
+        // Normalise email — trim whitespace and lower-case
+<span class="fc" id="L68">        String email = registerRequest.getEmail().trim().toLowerCase();</span>
+<span class="fc" id="L69">        log.info(&quot;Processing user registration for email: {}&quot;, email);</span>
+
+<span class="fc bfc" id="L71" title="All 2 branches covered.">        if (userRepository.findByEmail(email).isPresent()) {</span>
+<span class="fc" id="L72">            log.warn(&quot;Registration failed: Email already registered - {}&quot;, email);</span>
+<span class="fc" id="L73">            throw new ResourceAlreadyExistsException(</span>
+                    &quot;Email already registered: &quot; + email
+            );
+        }
+
+<span class="fc" id="L78">        String encodedPassword = passwordEncoder.encode(registerRequest.getPassword());</span>
+
+<span class="fc" id="L80">        User newUser = User.builder()</span>
+<span class="fc" id="L81">                .name(registerRequest.getName().trim())</span>
+<span class="fc" id="L82">                .email(email)</span>
+<span class="fc" id="L83">                .passwordHash(encodedPassword)</span>
+<span class="fc" id="L84">                .role(UserRole.EMPLOYEE)</span>
+<span class="fc" id="L85">                .build();</span>
+
+        try {
+<span class="fc" id="L88">            User savedUser = userRepository.save(newUser);</span>
+<span class="fc" id="L89">            log.info(&quot;User registered successfully with email: {}&quot;, savedUser.getEmail());</span>
+<span class="fc" id="L90">        } catch (DataIntegrityViolationException ex) {</span>
+<span class="fc" id="L91">            log.warn(&quot;Registration race condition — duplicate email: {}&quot;, email);</span>
+<span class="fc" id="L92">            throw new ResourceAlreadyExistsException(</span>
+                    &quot;Email already registered: &quot; + email
+            );
+<span class="fc" id="L95">        }</span>
+
+<span class="fc" id="L97">        return new RegisterResponse(&quot;User registered successfully. Please login to continue.&quot;);</span>
+    }
+
+    /**
+     * Authenticates a user and generates both access + refresh tokens.
+     *
+     * @return AuthResponse containing both tokens and user info
+     */
+    public AuthResponse login(LoginRequest loginRequest) {
+<span class="fc" id="L106">        String email = loginRequest.getEmail().trim().toLowerCase();</span>
+<span class="fc" id="L107">        log.info(&quot;Processing user login for email: {}&quot;, email);</span>
+
+<span class="fc" id="L109">        User user = userRepository.findByEmail(email)</span>
+<span class="fc" id="L110">                .orElseThrow(() -&gt; {</span>
+<span class="fc" id="L111">                    log.warn(&quot;Login failed: User not found - {}&quot;, email);</span>
+<span class="fc" id="L112">                    return new InvalidCredentialsException(&quot;Invalid email or password&quot;);</span>
+                });
+
+<span class="fc bfc" id="L115" title="All 2 branches covered.">        if (!passwordEncoder.matches(loginRequest.getPassword(), user.getPasswordHash())) {</span>
+<span class="fc" id="L116">            log.warn(&quot;Login failed: Invalid password for email - {}&quot;, email);</span>
+<span class="fc" id="L117">            throw new InvalidCredentialsException(&quot;Invalid email or password&quot;);</span>
+        }
+
+        // Generate BOTH tokens — userId (UUID) is the subject
+<span class="fc" id="L121">        String accessToken = jwtUtil.generateAccessToken(user.getId(), user.getRole());</span>
+<span class="fc" id="L122">        String refreshToken = jwtUtil.generateRefreshToken(user.getId());</span>
+
+<span class="fc" id="L124">        log.info(&quot;User logged in successfully: {}&quot;, user.getEmail());</span>
+
+<span class="fc" id="L126">        return AuthResponse.builder()</span>
+<span class="fc" id="L127">                .token(accessToken)</span>
+<span class="fc" id="L128">                .refreshToken(refreshToken)</span>
+<span class="fc" id="L129">                .email(user.getEmail())</span>
+<span class="fc" id="L130">                .name(user.getName())</span>
+<span class="fc" id="L131">                .userId(user.getId())</span>
+<span class="fc" id="L132">                .role(user.getRole().toString())</span>
+<span class="fc" id="L133">                .message(&quot;Login successful&quot;)</span>
+<span class="fc" id="L134">                .build();</span>
+    }
+
+    /**
+     * Authenticates admin with hardcoded credentials and generates both tokens.
+     */
+    public AuthResponse adminLogin(LoginRequest loginRequest) {
+<span class="fc" id="L141">        String email = loginRequest.getEmail().trim().toLowerCase();</span>
+<span class="fc" id="L142">        log.info(&quot;Processing admin login for email: {}&quot;, email);</span>
+
+<span class="fc" id="L144">        User admin = userRepository.findByEmail(email)</span>
+<span class="fc bfc" id="L145" title="All 2 branches covered.">                .filter(u -&gt; u.getRole() == UserRole.ADMIN)</span>
+<span class="fc" id="L146">                .orElseThrow(() -&gt; {</span>
+<span class="fc" id="L147">                    log.warn(&quot;Admin login failed: Admin not found - {}&quot;, email);</span>
+<span class="fc" id="L148">                    return new InvalidCredentialsException(&quot;Invalid admin credentials&quot;);</span>
+                });
+
+<span class="fc bfc" id="L151" title="All 2 branches covered.">        if (!passwordEncoder.matches(loginRequest.getPassword(), admin.getPasswordHash())) {</span>
+<span class="fc" id="L152">            log.warn(&quot;Admin login failed: Invalid password - {}&quot;, email);</span>
+<span class="fc" id="L153">            throw new InvalidCredentialsException(&quot;Invalid admin credentials&quot;);</span>
+        }
+
+<span class="fc" id="L156">        String accessToken = jwtUtil.generateAccessToken(admin.getId(), UserRole.ADMIN);</span>
+<span class="fc" id="L157">        String refreshToken = jwtUtil.generateRefreshToken(admin.getId());</span>
+
+<span class="fc" id="L159">        log.info(&quot;Admin logged in successfully: {}&quot;, admin.getEmail());</span>
+
+<span class="fc" id="L161">        return AuthResponse.builder()</span>
+<span class="fc" id="L162">                .token(accessToken)</span>
+<span class="fc" id="L163">                .refreshToken(refreshToken)</span>
+<span class="fc" id="L164">                .email(admin.getEmail())</span>
+<span class="fc" id="L165">                .name(admin.getName())</span>
+<span class="fc" id="L166">                .userId(admin.getId())</span>
+<span class="fc" id="L167">                .role(UserRole.ADMIN.toString())</span>
+<span class="fc" id="L168">                .message(&quot;Admin login successful&quot;)</span>
+<span class="fc" id="L169">                .build();</span>
+    }
+
+    /**
+     * Validates a refresh token and issues a new access + refresh token pair.
+     * This implements &lt;b&gt;token rotation&lt;/b&gt; — each refresh token is single-use.
+     *
+     * @param refreshToken the refresh token from the HttpOnly cookie
+     * @return AuthResponse with new tokens and user info
+     */
+    public AuthResponse refreshTokens(String refreshToken) {
+<span class="fc" id="L180">        log.info(&quot;Processing token refresh&quot;);</span>
+
+        // 1. Validate the refresh token
+<span class="fc bfc" id="L183" title="All 2 branches covered.">        if (!jwtUtil.isValidRefreshToken(refreshToken)) {</span>
+<span class="fc" id="L184">            throw new InvalidCredentialsException(&quot;Refresh token is invalid or expired. Please log in again.&quot;);</span>
+        }
+
+        // 2. Extract userId
+<span class="fc" id="L188">        UUID userId = jwtUtil.extractUserId(refreshToken);</span>
+
+        // 3. Check if it might be the hardcoded admin
+<span class="fc" id="L191">        UUID adminId = UUID.nameUUIDFromBytes(adminProperties.getEmail().getBytes());</span>
+<span class="fc bfc" id="L192" title="All 2 branches covered.">        if (userId.equals(adminId)) {</span>
+<span class="fc" id="L193">            String newAccessToken = jwtUtil.generateAccessToken(adminId, UserRole.ADMIN);</span>
+<span class="fc" id="L194">            String newRefreshToken = jwtUtil.generateRefreshToken(adminId);</span>
+
+<span class="fc" id="L196">            return AuthResponse.builder()</span>
+<span class="fc" id="L197">                    .token(newAccessToken)</span>
+<span class="fc" id="L198">                    .refreshToken(newRefreshToken)</span>
+<span class="fc" id="L199">                    .email(adminProperties.getEmail())</span>
+<span class="fc" id="L200">                    .name(adminProperties.getName())</span>
+<span class="fc" id="L201">                    .userId(adminId)</span>
+<span class="fc" id="L202">                    .role(UserRole.ADMIN.toString())</span>
+<span class="fc" id="L203">                    .message(&quot;Token refreshed successfully&quot;)</span>
+<span class="fc" id="L204">                    .build();</span>
+        }
+
+        // 4. Look up the user — verify they still exist
+<span class="fc" id="L208">        User user = userRepository.findById(userId)</span>
+<span class="fc" id="L209">                .orElseThrow(() -&gt; {</span>
+<span class="fc" id="L210">                    log.warn(&quot;Token refresh failed: User not found - {}&quot;, userId);</span>
+<span class="fc" id="L211">                    return new InvalidCredentialsException(&quot;User account not found. Please log in again.&quot;);</span>
+                });
+
+        // 5. Issue new token pair (rotation)
+<span class="fc" id="L215">        String newAccessToken = jwtUtil.generateAccessToken(user.getId(), user.getRole());</span>
+<span class="fc" id="L216">        String newRefreshToken = jwtUtil.generateRefreshToken(user.getId());</span>
+
+<span class="fc" id="L218">        log.info(&quot;Tokens refreshed for user: {}&quot;, user.getEmail());</span>
+
+<span class="fc" id="L220">        return AuthResponse.builder()</span>
+<span class="fc" id="L221">                .token(newAccessToken)</span>
+<span class="fc" id="L222">                .refreshToken(newRefreshToken)</span>
+<span class="fc" id="L223">                .email(user.getEmail())</span>
+<span class="fc" id="L224">                .name(user.getName())</span>
+<span class="fc" id="L225">                .userId(user.getId())</span>
+<span class="fc" id="L226">                .role(user.getRole().toString())</span>
+<span class="fc" id="L227">                .message(&quot;Token refreshed successfully&quot;)</span>
+<span class="fc" id="L228">                .build();</span>
+    }
+
+    // ==================================================================
+    // 2FA - OTP Methods
+    // ==================================================================
+
+    /**
+     * Initiate login with 2FA: validate credentials and send OTP.
+     * Called after successful email/password verification.
+     */
+    public OtpSentResponse initiateLoginWith2fa(LoginRequest loginRequest) {
+<span class="fc" id="L240">        String email = loginRequest.getEmail().trim().toLowerCase();</span>
+<span class="fc" id="L241">        log.info(&quot;Initiating 2FA login for email: {}&quot;, email);</span>
+
+        // Verify credentials first
+<span class="fc" id="L244">        User user = userRepository.findByEmail(email)</span>
+<span class="fc" id="L245">                .orElseThrow(() -&gt; {</span>
+<span class="fc" id="L246">                    log.warn(&quot;2FA login failed: User not found - {}&quot;, email);</span>
+<span class="fc" id="L247">                    return new InvalidCredentialsException(&quot;Invalid email or password&quot;);</span>
+                });
+
+<span class="fc bfc" id="L250" title="All 2 branches covered.">        if (!passwordEncoder.matches(loginRequest.getPassword(), user.getPasswordHash())) {</span>
+<span class="fc" id="L251">            log.warn(&quot;2FA login failed: Invalid password for email - {}&quot;, email);</span>
+<span class="fc" id="L252">            throw new InvalidCredentialsException(&quot;Invalid email or password&quot;);</span>
+        }
+
+        // Generate OTP
+<span class="fc" id="L256">        String otp = otpUtil.generateOtp();</span>
+<span class="fc" id="L257">        otpCacheService.storeOtp(email, otp);</span>
+
+        // Send OTP via email
+<span class="fc" id="L260">        otpUtil.sendOtpEmail(email, otp, 30);</span>
+
+<span class="fc" id="L262">        log.info(&quot;OTP sent for 2FA login to email: {}&quot;, email);</span>
+
+<span class="fc" id="L264">        return OtpSentResponse.builder()</span>
+<span class="fc" id="L265">                .message(&quot;OTP sent to your email. Please enter it to complete login.&quot;)</span>
+<span class="fc" id="L266">                .email(email)</span>
+<span class="fc" id="L267">                .expirySeconds(30)</span>
+<span class="fc" id="L268">                .maxAttempts(3)</span>
+<span class="fc" id="L269">                .build();</span>
+    }
+
+    /**
+     * Initiate admin login with 2FA: validate credentials and send OTP.
+     */
+    public OtpSentResponse initiateAdminLoginWith2fa(LoginRequest loginRequest) {
+<span class="fc" id="L276">        String email = loginRequest.getEmail().trim().toLowerCase();</span>
+<span class="fc" id="L277">        log.info(&quot;Initiating admin 2FA login for email: {}&quot;, email);</span>
+
+        // Verify admin credentials from DB
+<span class="fc" id="L280">        User admin = userRepository.findByEmail(email)</span>
+<span class="fc bfc" id="L281" title="All 2 branches covered.">                .filter(u -&gt; u.getRole() == UserRole.ADMIN)</span>
+<span class="fc" id="L282">                .orElseThrow(() -&gt; {</span>
+<span class="fc" id="L283">                    log.warn(&quot;Admin 2FA login failed: Admin not found - {}&quot;, email);</span>
+<span class="fc" id="L284">                    return new InvalidCredentialsException(&quot;Invalid admin credentials&quot;);</span>
+                });
+
+<span class="fc bfc" id="L287" title="All 2 branches covered.">        if (!passwordEncoder.matches(loginRequest.getPassword(), admin.getPasswordHash())) {</span>
+<span class="fc" id="L288">            log.warn(&quot;Admin 2FA login failed: Invalid password - {}&quot;, email);</span>
+<span class="fc" id="L289">            throw new InvalidCredentialsException(&quot;Invalid admin credentials&quot;);</span>
+        }
+
+        // Generate OTP
+<span class="fc" id="L293">        String otp = otpUtil.generateOtp();</span>
+<span class="fc" id="L294">        otpCacheService.storeOtp(email, otp);</span>
+
+        // Send OTP via email
+<span class="fc" id="L297">        otpUtil.sendOtpEmail(email, otp, 30);</span>
+
+<span class="fc" id="L299">        log.info(&quot;OTP sent for admin 2FA login to email: {}&quot;, email);</span>
+
+<span class="fc" id="L301">        return OtpSentResponse.builder()</span>
+<span class="fc" id="L302">                .message(&quot;OTP sent to your admin email. Please enter it to complete login.&quot;)</span>
+<span class="fc" id="L303">                .email(email)</span>
+<span class="fc" id="L304">                .expirySeconds(30)</span>
+<span class="fc" id="L305">                .maxAttempts(3)</span>
+<span class="fc" id="L306">                .build();</span>
+    }
+
+    /**
+     * Verify OTP and issue access + refresh tokens.
+     */
+    public AuthResponse verifyOtpAndLogin(OtpVerifyRequest otpVerifyRequest) {
+<span class="fc" id="L313">        String email = otpVerifyRequest.getEmail().trim().toLowerCase();</span>
+<span class="fc" id="L314">        String otp = otpVerifyRequest.getOtp().trim();</span>
+
+<span class="fc" id="L316">        log.info(&quot;Verifying OTP for email: {}&quot;, email);</span>
+
+        // Verify OTP from cache
+<span class="fc bfc" id="L319" title="All 2 branches covered.">        if (!otpCacheService.verifyOtp(email, otp)) {</span>
+<span class="fc" id="L320">            int failedAttempts = otpCacheService.getFailedAttempts(email);</span>
+<span class="fc" id="L321">            int remaining = 3 - failedAttempts;</span>
+
+<span class="fc" id="L323">            log.warn(&quot;OTP verification failed for email: {} - Remaining attempts: {}&quot;, email, remaining);</span>
+<span class="fc" id="L324">            throw new InvalidCredentialsException(</span>
+<span class="fc bfc" id="L325" title="All 2 branches covered.">                    remaining &gt; 0 ?</span>
+<span class="fc" id="L326">                    String.format(&quot;Invalid OTP. %d attempt(s) remaining.&quot;, remaining) :</span>
+<span class="fc" id="L327">                    &quot;OTP verification failed. Maximum attempts exceeded. Please login again.&quot;</span>
+            );
+        }
+
+        // Check if it's admin login
+<span class="fc" id="L332">        UUID adminId = UUID.nameUUIDFromBytes(adminProperties.getEmail().getBytes());</span>
+<span class="fc bfc" id="L333" title="All 2 branches covered.">        if (adminProperties.getEmail().equals(email)) {</span>
+<span class="fc" id="L334">            log.info(&quot;Admin OTP verified, issuing tokens for: {}&quot;, email);</span>
+<span class="fc" id="L335">            String accessToken = jwtUtil.generateAccessToken(adminId, UserRole.ADMIN);</span>
+<span class="fc" id="L336">            String refreshToken = jwtUtil.generateRefreshToken(adminId);</span>
+
+<span class="fc" id="L338">            return AuthResponse.builder()</span>
+<span class="fc" id="L339">                    .token(accessToken)</span>
+<span class="fc" id="L340">                    .refreshToken(refreshToken)</span>
+<span class="fc" id="L341">                    .email(adminProperties.getEmail())</span>
+<span class="fc" id="L342">                    .name(adminProperties.getName())</span>
+<span class="fc" id="L343">                    .userId(adminId)</span>
+<span class="fc" id="L344">                    .role(UserRole.ADMIN.toString())</span>
+<span class="fc" id="L345">                    .message(&quot;Admin login successful&quot;)</span>
+<span class="fc" id="L346">                    .build();</span>
+        }
+
+        // Regular user login
+<span class="fc" id="L350">        User user = userRepository.findByEmail(email)</span>
+<span class="fc" id="L351">                .orElseThrow(() -&gt; {</span>
+<span class="fc" id="L352">                    log.warn(&quot;OTP verified but user not found: {}&quot;, email);</span>
+<span class="fc" id="L353">                    return new InvalidCredentialsException(&quot;User not found&quot;);</span>
+                });
+
+<span class="fc" id="L356">        log.info(&quot;OTP verified, issuing tokens for: {}&quot;, email);</span>
+<span class="fc" id="L357">        String accessToken = jwtUtil.generateAccessToken(user.getId(), user.getRole());</span>
+<span class="fc" id="L358">        String refreshToken = jwtUtil.generateRefreshToken(user.getId());</span>
+
+<span class="fc" id="L360">        return AuthResponse.builder()</span>
+<span class="fc" id="L361">                .token(accessToken)</span>
+<span class="fc" id="L362">                .refreshToken(refreshToken)</span>
+<span class="fc" id="L363">                .email(user.getEmail())</span>
+<span class="fc" id="L364">                .name(user.getName())</span>
+<span class="fc" id="L365">                .userId(user.getId())</span>
+<span class="fc" id="L366">                .role(user.getRole().toString())</span>
+<span class="fc" id="L367">                .message(&quot;Login successful&quot;)</span>
+<span class="fc" id="L368">                .build();</span>
+    }
+
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.11.202310140853</span></div></body></html>

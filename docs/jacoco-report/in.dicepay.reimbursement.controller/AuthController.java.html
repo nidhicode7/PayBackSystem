@@ -1,0 +1,324 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>AuthController.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">Employee Expense Reimbursement System</a> &gt; <a href="index.source.html" class="el_package">in.dicepay.reimbursement.controller</a> &gt; <span class="el_source">AuthController.java</span></div><h1>AuthController.java</h1><pre class="source lang-java linenums">package in.dicepay.reimbursement.controller;
+
+import in.dicepay.reimbursement.config.JwtProperties;
+import in.dicepay.reimbursement.dto.*;
+import in.dicepay.reimbursement.common.InvalidCredentialsException;
+import in.dicepay.reimbursement.util.JwtUtil;
+import in.dicepay.reimbursement.service.AuthService;
+import jakarta.servlet.http.Cookie;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.validation.Valid;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseCookie;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.Arrays;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+
+/**
+ * Authentication Controller — implements the two-token pattern.
+ *
+ * &lt;h3&gt;Token strategy&lt;/h3&gt;
+ * &lt;ul&gt;
+ *   &lt;li&gt;&lt;b&gt;Access token&lt;/b&gt; (15 min) — returned in the JSON response body.
+ *       The front-end stores it &lt;b&gt;in memory only&lt;/b&gt; and sends it via
+ *       {@code Authorization: Bearer}.&lt;/li&gt;
+ *   &lt;li&gt;&lt;b&gt;Refresh token&lt;/b&gt; (7 days) — set as an {@code HttpOnly / SameSite=Strict}
+ *       cookie. JavaScript cannot read it. It is sent automatically on
+ *       requests to {@code /auth/refresh}.&lt;/li&gt;
+ * &lt;/ul&gt;
+ *
+ * &lt;h3&gt;Endpoints&lt;/h3&gt;
+ * &lt;ul&gt;
+ *   &lt;li&gt;{@code POST /auth/register}    — Register a new employee&lt;/li&gt;
+ *   &lt;li&gt;{@code POST /auth/login}       — Employee login → access token + refresh cookie&lt;/li&gt;
+ *   &lt;li&gt;{@code POST /auth/admin/login} — Admin login → access token + refresh cookie&lt;/li&gt;
+ *   &lt;li&gt;{@code POST /auth/refresh}     — Exchange refresh cookie → new access token + new cookie&lt;/li&gt;
+ *   &lt;li&gt;{@code POST /auth/logout}      — Clear the refresh cookie&lt;/li&gt;
+ * &lt;/ul&gt;
+ * @author Nidhishaa
+ */
+@RestController
+@RequestMapping(&quot;/auth&quot;)
+public class AuthController {
+
+<span class="fc" id="L52">    private static final Logger log = LoggerFactory.getLogger(AuthController.class);</span>
+
+    private final AuthService authService;
+    private final JwtUtil jwtUtil;
+    private final JwtProperties jwtProperties;
+
+<span class="fc" id="L58">    public AuthController(AuthService authService, JwtUtil jwtUtil, JwtProperties jwtProperties) {</span>
+<span class="fc" id="L59">        this.authService = authService;</span>
+<span class="fc" id="L60">        this.jwtUtil = jwtUtil;</span>
+<span class="fc" id="L61">        this.jwtProperties = jwtProperties;</span>
+<span class="fc" id="L62">    }</span>
+
+    // ==================================================================
+    // POST /auth/register
+    // ==================================================================
+
+    /**
+     * Register a new user. No tokens are issued — the user must login afterwards.
+     */
+    @PostMapping(&quot;/register&quot;)
+    public ResponseEntity&lt;RegisterResponse&gt; register(@Valid @RequestBody RegisterRequest registerRequest) {
+<span class="fc" id="L73">        log.info(&quot;POST /auth/register — email: {}&quot;, registerRequest.getEmail());</span>
+
+<span class="fc" id="L75">        RegisterResponse response = authService.register(registerRequest);</span>
+
+<span class="fc" id="L77">        return ResponseEntity.status(HttpStatus.CREATED).body(response);</span>
+    }
+
+    // ==================================================================
+    // POST /auth/login
+    // ==================================================================
+
+    /**
+     * Employee login.
+     * &lt;ul&gt;
+     *   &lt;li&gt;Access token → response body&lt;/li&gt;
+     *   &lt;li&gt;Refresh token → HttpOnly cookie&lt;/li&gt;
+     * &lt;/ul&gt;
+     */
+    @PostMapping(&quot;/login&quot;)
+    public ResponseEntity&lt;LoginResponse&gt; login(
+            @Valid @RequestBody LoginRequest loginRequest,
+            HttpServletResponse response) {
+
+<span class="fc" id="L96">        log.info(&quot;POST /auth/login — email: {}&quot;, loginRequest.getEmail());</span>
+
+<span class="fc" id="L98">        AuthResponse authResponse = authService.login(loginRequest);</span>
+
+        // Set refresh token as HttpOnly cookie
+<span class="fc" id="L101">        addRefreshTokenCookie(response, authResponse.getRefreshToken());</span>
+
+<span class="fc" id="L103">        LoginResponse loginResponse = LoginResponse.builder()</span>
+<span class="fc" id="L104">                .accessToken(authResponse.getToken())</span>
+<span class="fc" id="L105">                .expiresIn(jwtUtil.getAccessTokenExpirationMs() / 1000)</span>
+<span class="fc" id="L106">                .userId(authResponse.getUserId().toString())</span>
+<span class="fc" id="L107">                .name(authResponse.getName())</span>
+<span class="fc" id="L108">                .email(authResponse.getEmail())</span>
+<span class="fc" id="L109">                .role(authResponse.getRole())</span>
+<span class="fc" id="L110">                .build();</span>
+
+<span class="fc" id="L112">        return ResponseEntity.ok(loginResponse);</span>
+    }
+
+    // ==================================================================
+    // POST /auth/admin/login
+    // ==================================================================
+
+    /**
+     * Admin login with hardcoded credentials.
+     * Same token strategy: access in body, refresh in cookie.
+     */
+    @PostMapping(&quot;/admin/login&quot;)
+    public ResponseEntity&lt;LoginResponse&gt; adminLogin(
+            @Valid @RequestBody LoginRequest loginRequest,
+            HttpServletResponse response) {
+
+<span class="fc" id="L128">        log.info(&quot;POST /auth/admin/login — email: {}&quot;, loginRequest.getEmail());</span>
+
+<span class="fc" id="L130">        AuthResponse authResponse = authService.adminLogin(loginRequest);</span>
+
+<span class="fc" id="L132">        addRefreshTokenCookie(response, authResponse.getRefreshToken());</span>
+
+<span class="fc" id="L134">        LoginResponse loginResponse = LoginResponse.builder()</span>
+<span class="fc" id="L135">                .accessToken(authResponse.getToken())</span>
+<span class="fc" id="L136">                .expiresIn(jwtUtil.getAccessTokenExpirationMs() / 1000)</span>
+<span class="fc" id="L137">                .userId(authResponse.getUserId().toString())</span>
+<span class="fc" id="L138">                .name(authResponse.getName())</span>
+<span class="fc" id="L139">                .email(authResponse.getEmail())</span>
+<span class="fc" id="L140">                .role(authResponse.getRole())</span>
+<span class="fc" id="L141">                .build();</span>
+
+<span class="fc" id="L143">        return ResponseEntity.ok(loginResponse);</span>
+    }
+
+    // ==================================================================
+    // POST /auth/refresh
+    // ==================================================================
+
+    /**
+     * Issues a new access token using the refresh token from the HttpOnly cookie.
+     *
+     * &lt;p&gt;Implements &lt;b&gt;token rotation&lt;/b&gt;: the old refresh token is replaced
+     * with a new one on every call, limiting the window if a refresh token
+     * is compromised.&lt;/p&gt;
+     */
+    @PostMapping(&quot;/refresh&quot;)
+    public ResponseEntity&lt;LoginResponse&gt; refresh(
+            HttpServletRequest request,
+            HttpServletResponse response) {
+
+<span class="fc" id="L162">        log.info(&quot;POST /auth/refresh&quot;);</span>
+
+        // 1. Extract refresh token from the HttpOnly cookie
+<span class="fc" id="L165">        String refreshToken = extractRefreshTokenFromCookie(request)</span>
+<span class="fc" id="L166">                .orElseThrow(() -&gt; new InvalidCredentialsException(</span>
+                        &quot;Refresh token not found. Please log in again.&quot;));
+
+        // 2. Delegate to service — validates, looks up user, issues new tokens
+<span class="fc" id="L170">        AuthResponse authResponse = authService.refreshTokens(refreshToken);</span>
+
+        // 3. Set the NEW refresh token cookie (rotation)
+<span class="fc" id="L173">        addRefreshTokenCookie(response, authResponse.getRefreshToken());</span>
+
+        // 4. Return new access token + user data in body
+<span class="fc" id="L176">        LoginResponse loginResponse = LoginResponse.builder()</span>
+<span class="fc" id="L177">                .accessToken(authResponse.getToken())</span>
+<span class="fc" id="L178">                .expiresIn(jwtUtil.getAccessTokenExpirationMs() / 1000)</span>
+<span class="fc" id="L179">                .userId(authResponse.getUserId().toString())</span>
+<span class="fc" id="L180">                .name(authResponse.getName())</span>
+<span class="fc" id="L181">                .email(authResponse.getEmail())</span>
+<span class="fc" id="L182">                .role(authResponse.getRole())</span>
+<span class="fc" id="L183">                .build();</span>
+
+<span class="fc" id="L185">        return ResponseEntity.ok(loginResponse);</span>
+    }
+
+    // ==================================================================
+    // POST /auth/logout
+    // ==================================================================
+
+    /**
+     * Clears the refresh-token cookie. The access token (in the client's memory)
+     * is simply discarded — it will expire naturally within 15 minutes.
+     */
+    @PostMapping(&quot;/logout&quot;)
+    public ResponseEntity&lt;Map&lt;String, String&gt;&gt; logout(HttpServletResponse response) {
+<span class="fc" id="L198">        log.info(&quot;POST /auth/logout&quot;);</span>
+
+<span class="fc" id="L200">        deleteRefreshTokenCookie(response);</span>
+
+<span class="fc" id="L202">        return ResponseEntity.ok(Map.of(&quot;message&quot;, &quot;Logged out successfully.&quot;));</span>
+    }
+
+    // ==================================================================
+    // 2FA - OTP Endpoints
+    // ==================================================================
+
+    /**
+     * Step 1: Employee login with 2FA - sends OTP to email.
+     * After successful username/password, this endpoint generates and sends an OTP.
+     * Client must then call POST /auth/verify-otp with the OTP.
+     */
+    @PostMapping(&quot;/login-2fa&quot;)
+    public ResponseEntity&lt;OtpSentResponse&gt; login2fa(@Valid @RequestBody LoginRequest loginRequest) {
+<span class="fc" id="L216">        log.info(&quot;POST /auth/login-2fa — email: {}&quot;, loginRequest.getEmail());</span>
+
+<span class="fc" id="L218">        OtpSentResponse otpResponse = authService.initiateLoginWith2fa(loginRequest);</span>
+
+<span class="fc" id="L220">        return ResponseEntity.ok(otpResponse);</span>
+    }
+
+    /**
+     * Step 1: Admin login with 2FA - sends OTP to email.
+     * After successful admin credentials, this endpoint generates and sends an OTP.
+     * Client must then call POST /auth/verify-otp with the OTP.
+     */
+    @PostMapping(&quot;/admin/login-2fa&quot;)
+    public ResponseEntity&lt;OtpSentResponse&gt; adminLogin2fa(@Valid @RequestBody LoginRequest loginRequest) {
+<span class="fc" id="L230">        log.info(&quot;POST /auth/admin/login-2fa — email: {}&quot;, loginRequest.getEmail());</span>
+
+<span class="fc" id="L232">        OtpSentResponse otpResponse = authService.initiateAdminLoginWith2fa(loginRequest);</span>
+
+<span class="fc" id="L234">        return ResponseEntity.ok(otpResponse);</span>
+    }
+
+    /**
+     * Step 2: Verify OTP and issue tokens.
+     * Called after user enters the OTP they received via email.
+     * Returns access token and sets refresh token cookie.
+     */
+    @PostMapping(&quot;/verify-otp&quot;)
+    public ResponseEntity&lt;LoginResponse&gt; verifyOtp(
+            @Valid @RequestBody OtpVerifyRequest otpVerifyRequest,
+            HttpServletResponse response) {
+
+<span class="fc" id="L247">        log.info(&quot;POST /auth/verify-otp — email: {}&quot;, otpVerifyRequest.getEmail());</span>
+
+        // Verify OTP and get auth response with tokens
+<span class="fc" id="L250">        AuthResponse authResponse = authService.verifyOtpAndLogin(otpVerifyRequest);</span>
+
+        // Set refresh token as HttpOnly cookie
+<span class="fc" id="L253">        addRefreshTokenCookie(response, authResponse.getRefreshToken());</span>
+
+        // Return access token in response body
+<span class="fc" id="L256">        LoginResponse loginResponse = LoginResponse.builder()</span>
+<span class="fc" id="L257">                .accessToken(authResponse.getToken())</span>
+<span class="fc" id="L258">                .expiresIn(jwtUtil.getAccessTokenExpirationMs() / 1000)</span>
+<span class="fc" id="L259">                .userId(authResponse.getUserId().toString())</span>
+<span class="fc" id="L260">                .name(authResponse.getName())</span>
+<span class="fc" id="L261">                .email(authResponse.getEmail())</span>
+<span class="fc" id="L262">                .role(authResponse.getRole())</span>
+<span class="fc" id="L263">                .build();</span>
+
+<span class="fc" id="L265">        return ResponseEntity.ok(loginResponse);</span>
+    }
+
+    // ==================================================================
+    // Cookie helpers
+    // ==================================================================
+
+    /**
+     * Sets the refresh token as an HttpOnly / SameSite=Lax cookie.
+     * Path is scoped to /api/auth so the cookie is sent on auth endpoints.
+     */
+    private void addRefreshTokenCookie(HttpServletResponse response, String refreshToken) {
+<span class="fc" id="L277">        long maxAgeSec = jwtUtil.getRefreshTokenExpirationMs() / 1000;</span>
+
+<span class="fc" id="L279">        ResponseCookie cookie = ResponseCookie</span>
+<span class="fc" id="L280">                .from(Objects.requireNonNull(jwtProperties.getRefreshTokenCookieName(),</span>
+                        &quot;Refresh token cookie name must not be null&quot;),
+<span class="fc" id="L282">                        Objects.requireNonNull(refreshToken, &quot;Refresh token must not be null&quot;))</span>
+<span class="fc" id="L283">                .httpOnly(true)</span>
+<span class="fc" id="L284">                .secure(jwtProperties.isCookieSecure())</span>
+<span class="fc" id="L285">                .sameSite(&quot;Lax&quot;)</span>
+<span class="fc" id="L286">                .path(&quot;/&quot;)</span>
+<span class="fc" id="L287">                .maxAge(maxAgeSec)</span>
+<span class="fc" id="L288">                .build();</span>
+
+<span class="fc" id="L290">        response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());</span>
+<span class="fc" id="L291">    }</span>
+
+    /**
+     * Clears the refresh token cookie by setting Max-Age to 0.
+     */
+    private void deleteRefreshTokenCookie(HttpServletResponse response) {
+<span class="fc" id="L297">        ResponseCookie cookie = ResponseCookie</span>
+<span class="fc" id="L298">                .from(Objects.requireNonNull(jwtProperties.getRefreshTokenCookieName(),</span>
+                        &quot;Refresh token cookie name must not be null&quot;), &quot;&quot;)
+<span class="fc" id="L300">                .httpOnly(true)</span>
+<span class="fc" id="L301">                .secure(jwtProperties.isCookieSecure())</span>
+<span class="fc" id="L302">                .sameSite(&quot;Lax&quot;)</span>
+<span class="fc" id="L303">                .path(&quot;/&quot;)</span>
+<span class="fc" id="L304">                .maxAge(0)</span>
+<span class="fc" id="L305">                .build();</span>
+
+<span class="fc" id="L307">        response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());</span>
+<span class="fc" id="L308">    }</span>
+
+    /**
+     * Reads the refresh token from the incoming request cookies.
+     */
+    private Optional&lt;String&gt; extractRefreshTokenFromCookie(HttpServletRequest request) {
+<span class="fc bfc" id="L314" title="All 2 branches covered.">        if (request.getCookies() == null) {</span>
+<span class="fc" id="L315">            return Optional.empty();</span>
+        }
+
+<span class="fc" id="L318">        return Arrays.stream(request.getCookies())</span>
+<span class="fc" id="L319">                .filter(c -&gt; jwtProperties.getRefreshTokenCookieName().equals(c.getName()))</span>
+<span class="fc" id="L320">                .map(Cookie::getValue)</span>
+<span class="fc" id="L321">                .findFirst();</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.11.202310140853</span></div></body></html>

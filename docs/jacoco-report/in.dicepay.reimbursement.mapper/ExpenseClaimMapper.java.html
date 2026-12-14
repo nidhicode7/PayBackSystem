@@ -1,0 +1,254 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>ExpenseClaimMapper.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">Employee Expense Reimbursement System</a> &gt; <a href="index.source.html" class="el_package">in.dicepay.reimbursement.mapper</a> &gt; <span class="el_source">ExpenseClaimMapper.java</span></div><h1>ExpenseClaimMapper.java</h1><pre class="source lang-java linenums">package in.dicepay.reimbursement.mapper;
+
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.List;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
+
+import in.dicepay.reimbursement.dto.DashboardStatsDTO;
+import in.dicepay.reimbursement.dto.ExpenseClaimRequestDTO;
+import in.dicepay.reimbursement.dto.ExpenseClaimResponseDTO;
+import in.dicepay.reimbursement.dto.ExpenseClaimSummaryDTO;
+import in.dicepay.reimbursement.dto.WeeklyClaimStatsDTO;
+import in.dicepay.reimbursement.enums.ClaimStatus;
+import in.dicepay.reimbursement.model.ExpenseClaim;
+import in.dicepay.reimbursement.model.ExpenseClaimSummary;
+import in.dicepay.reimbursement.model.User;
+
+/**
+ * Maps between {@link ExpenseClaim} entity and Expense Claim DTOs.
+ */
+@Component
+<span class="fc" id="L25">public class ExpenseClaimMapper {</span>
+
+<span class="fc" id="L27">    private static final Logger log = LoggerFactory.getLogger(ExpenseClaimMapper.class);</span>
+
+    /**
+     * Converts an {@link ExpenseClaimRequestDTO} to an {@link ExpenseClaim} entity.
+     *
+     * &lt;p&gt;The receipt path is accepted as a separate parameter because it is
+     * derived from the uploaded {@code MultipartFile} (not from the JSON
+     * request body), so it does not belong on the request DTO.&lt;/p&gt;
+     *
+     * @param dto         the incoming request DTO
+     * @param user        the user submitting the expense claim
+     * @param receiptPath the pre-computed receipt storage path, or {@code null}
+     * @return a new ExpenseClaim entity in PENDING status
+     */
+    public ExpenseClaim toEntity(ExpenseClaimRequestDTO dto, User user, String receiptPath) {
+<span class="fc" id="L42">        log.debug(&quot;Mapping ExpenseClaimRequestDTO to entity — userId: {}, expenseType: {}, amount: {}&quot;,</span>
+<span class="pc bpc" id="L43" title="1 of 2 branches missed.">                user != null ? user.getId() : &quot;null&quot;, dto.getExpenseType(), dto.getAmount());</span>
+<span class="fc" id="L44">        return ExpenseClaim.builder()</span>
+<span class="fc" id="L45">                .user(user)</span>
+<span class="fc" id="L46">                .title(dto.getTitle())</span>
+<span class="fc" id="L47">                .expenseType(dto.getExpenseType())</span>
+<span class="fc" id="L48">                .amount(dto.getAmount())</span>
+<span class="fc" id="L49">                .description(dto.getDescription())</span>
+<span class="fc" id="L50">                .expenseDate(dto.getExpenseDate())</span>
+<span class="fc" id="L51">                .receiptPath(receiptPath)</span>
+<span class="fc" id="L52">                .status(ClaimStatus.PENDING)</span>
+<span class="fc" id="L53">                .build();</span>
+    }
+
+    /**
+     * Converts an {@link ExpenseClaim} entity to an {@link ExpenseClaimResponseDTO}.
+     *
+     * @param claim the expense claim entity (with user and reviewedBy eagerly available)
+     * @return the response DTO
+     */
+    public ExpenseClaimResponseDTO toResponseDTO(ExpenseClaim claim) {
+<span class="fc" id="L63">        log.debug(&quot;Mapping ExpenseClaim entity to ResponseDTO — claimId: {}, status: {}&quot;,</span>
+<span class="fc" id="L64">                claim.getId(), claim.getStatus());</span>
+<span class="fc" id="L65">        User user = claim.getUser();</span>
+
+<span class="fc" id="L67">        ExpenseClaimResponseDTO.ExpenseClaimResponseDTOBuilder builder = ExpenseClaimResponseDTO.builder()</span>
+<span class="fc" id="L68">                .id(claim.getId())</span>
+<span class="fc bfc" id="L69" title="All 2 branches covered.">                .userId(user != null ? user.getId() : null)</span>
+<span class="fc bfc" id="L70" title="All 2 branches covered.">                .userName(user != null ? user.getName() : null)</span>
+<span class="fc" id="L71">                .title(claim.getTitle())</span>
+<span class="fc" id="L72">                .expenseType(claim.getExpenseType())</span>
+<span class="fc" id="L73">                .amount(claim.getAmount())</span>
+<span class="fc" id="L74">                .description(claim.getDescription())</span>
+<span class="fc" id="L75">                .expenseDate(claim.getExpenseDate())</span>
+<span class="fc" id="L76">                .receiptUrl(toReceiptUrl(claim.getReceiptPath()))</span>
+<span class="fc" id="L77">                .status(claim.getStatus())</span>
+<span class="fc" id="L78">                .createdAt(claim.getCreatedAt())</span>
+<span class="fc" id="L79">                .updatedAt(claim.getUpdatedAt())</span>
+<span class="fc" id="L80">                .adminComment(claim.getAdminComment());</span>
+
+<span class="fc" id="L82">        User reviewedBy = claim.getReviewedBy();</span>
+<span class="fc bfc" id="L83" title="All 2 branches covered.">        if (reviewedBy != null) {</span>
+<span class="fc" id="L84">            builder.reviewedBy(reviewedBy.getId())</span>
+<span class="fc" id="L85">                    .reviewedByName(reviewedBy.getName());</span>
+        }
+
+<span class="fc" id="L88">        builder.reviewedAt(claim.getReviewedAt());</span>
+<span class="fc" id="L89">        builder.blocked(claim.isBlocked());</span>
+
+<span class="fc" id="L91">        return builder.build();</span>
+    }
+
+    /**
+     * Converts an {@link ExpenseClaim} entity to an {@link ExpenseClaimResponseDTO}
+     * tailored for the &lt;b&gt;employee&lt;/b&gt; view.
+     *
+     * &lt;p&gt;Differences from the admin {@link #toResponseDTO(ExpenseClaim)}:&lt;/p&gt;
+     * &lt;ul&gt;
+     *   &lt;li&gt;{@code reviewedBy} / {@code reviewedByName} are &lt;b&gt;always omitted&lt;/b&gt;
+     *       — employees do not need to know which admin reviewed their claim.&lt;/li&gt;
+     *   &lt;li&gt;{@code adminComment} is included &lt;b&gt;only&lt;/b&gt; when the claim has been
+     *       reviewed (i.e. status is not PENDING), matching the interface-level
+     *       contract documented on
+     *       {@link in.dicepay.reimbursement.service.ExpenseClaimService#getMyClaimById}.&lt;/li&gt;
+     * &lt;/ul&gt;
+     *
+     * @param claim the expense claim entity (with user eagerly available)
+     * @return the employee-scoped response DTO
+     */
+    public ExpenseClaimResponseDTO toEmployeeResponseDTO(ExpenseClaim claim) {
+<span class="fc" id="L112">        log.debug(&quot;Mapping ExpenseClaim entity to employee ResponseDTO — claimId: {}, status: {}&quot;,</span>
+<span class="fc" id="L113">                claim.getId(), claim.getStatus());</span>
+<span class="fc" id="L114">        User user = claim.getUser();</span>
+
+<span class="fc" id="L116">        ExpenseClaimResponseDTO.ExpenseClaimResponseDTOBuilder builder = ExpenseClaimResponseDTO.builder()</span>
+<span class="fc" id="L117">                .id(claim.getId())</span>
+<span class="pc bpc" id="L118" title="1 of 2 branches missed.">                .userId(user != null ? user.getId() : null)</span>
+<span class="pc bpc" id="L119" title="1 of 2 branches missed.">                .userName(user != null ? user.getName() : null)</span>
+<span class="fc" id="L120">                .title(claim.getTitle())</span>
+<span class="fc" id="L121">                .expenseType(claim.getExpenseType())</span>
+<span class="fc" id="L122">                .amount(claim.getAmount())</span>
+<span class="fc" id="L123">                .description(claim.getDescription())</span>
+<span class="fc" id="L124">                .expenseDate(claim.getExpenseDate())</span>
+<span class="fc" id="L125">                .receiptUrl(toReceiptUrl(claim.getReceiptPath()))</span>
+<span class="fc" id="L126">                .status(claim.getStatus())</span>
+<span class="fc" id="L127">                .createdAt(claim.getCreatedAt())</span>
+<span class="fc" id="L128">                .updatedAt(claim.getUpdatedAt())</span>
+<span class="fc" id="L129">                .reviewedAt(claim.getReviewedAt())</span>
+<span class="fc" id="L130">                .blocked(claim.isBlocked());</span>
+
+        // Admin comment is only visible to employees once the claim has been reviewed
+<span class="pc bpc" id="L133" title="1 of 4 branches missed.">        if (claim.getStatus() != null &amp;&amp; claim.getStatus() != ClaimStatus.PENDING) {</span>
+<span class="fc" id="L134">            builder.adminComment(claim.getAdminComment());</span>
+        }
+
+<span class="fc" id="L137">        return builder.build();</span>
+    }
+
+    /**
+     * Converts an {@link ExpenseClaimSummary} model (from repository) to
+     * {@link ExpenseClaimSummaryDTO} (for API response).
+     *
+     * &lt;p&gt;This follows the proper layering: Repository → Model → Service → DTO → Controller&lt;/p&gt;
+     *
+     * @param summary the summary model from repository
+     * @return the summary DTO for API response
+     */
+    public ExpenseClaimSummaryDTO toSummaryDTO(ExpenseClaimSummary summary) {
+<span class="fc" id="L150">        log.debug(&quot;Mapping ExpenseClaimSummary to SummaryDTO — claimId: {}&quot;, summary.getId());</span>
+<span class="fc" id="L151">        return ExpenseClaimSummaryDTO.builder()</span>
+<span class="fc" id="L152">                .id(summary.getId())</span>
+<span class="fc" id="L153">                .title(summary.getTitle())</span>
+<span class="fc" id="L154">                .expenseType(summary.getExpenseType())</span>
+<span class="fc" id="L155">                .amount(summary.getAmount())</span>
+<span class="fc" id="L156">                .expenseDate(summary.getExpenseDate())</span>
+<span class="fc" id="L157">                .status(summary.getStatus())</span>
+<span class="fc" id="L158">                .createdAt(summary.getCreatedAt())</span>
+<span class="fc" id="L159">                .summary(summary.getSummary())</span>
+<span class="fc" id="L160">                .build();</span>
+    }
+    // ==================================================================
+    // Helper — receipt path → API URL
+    // ==================================================================
+
+    /**
+     * Converts a stored receipt path (e.g. {@code receipts/&lt;userId&gt;/&lt;file&gt;.jpg})
+     * to an API-relative URL (e.g. {@code /receipts/&lt;userId&gt;/&lt;file&gt;.jpg}).
+     *
+     * &lt;p&gt;The receipt storage writes paths like
+     * {@code receipts/&lt;employeeId&gt;/&lt;uuid&gt;.ext}. The first segment ({@code receipts})
+     * matches the controller mapping, so we simply prepend {@code /}.&lt;/p&gt;
+     *
+     * @param receiptPath the raw path stored in the database, or {@code null}
+     * @return the API-relative URL, or {@code null} if no receipt exists
+     */
+    private String toReceiptUrl(String receiptPath) {
+<span class="fc bfc" id="L178" title="All 4 branches covered.">        if (receiptPath == null || receiptPath.isBlank()) {</span>
+<span class="fc" id="L179">            return null;</span>
+        }
+        // Path is stored as &quot;receipts/&lt;userId&gt;/&lt;file&gt;&quot; — prepend &quot;/&quot; to make it API-relative
+<span class="fc bfc" id="L182" title="All 2 branches covered.">        return receiptPath.startsWith(&quot;/&quot;) ? receiptPath : &quot;/&quot; + receiptPath;</span>
+    }
+
+    // ==================================================================
+    // Dashboard &amp; weekly stats mappers
+    // ==================================================================
+
+    /**
+     * Maps a raw aggregate row from
+     * {@link in.dicepay.reimbursement.repository.ExpenseClaimRepository#getDashboardAggregates()}
+     * to a {@link DashboardStatsDTO}.
+     *
+     * &lt;p&gt;Expected array layout: [total, pending, approved, rejected, requestForReopening, totalAmount].&lt;/p&gt;
+     *
+     * @param row the database aggregate row
+     * @return the populated dashboard stats DTO
+     */
+    public DashboardStatsDTO toDashboardStatsDTO(Object[] row) {
+<span class="fc" id="L200">        log.debug(&quot;Mapping dashboard aggregate row to DashboardStatsDTO&quot;);</span>
+<span class="fc" id="L201">        return DashboardStatsDTO.builder()</span>
+<span class="fc" id="L202">                .total(toLong(row[0]))</span>
+<span class="fc" id="L203">                .pending(toLong(row[1]))</span>
+<span class="fc" id="L204">                .approved(toLong(row[2]))</span>
+<span class="fc" id="L205">                .rejected(toLong(row[3]))</span>
+<span class="fc" id="L206">                .requestForReopening(toLong(row[4]))</span>
+<span class="fc bfc" id="L207" title="All 2 branches covered.">                .totalAmount(row[5] instanceof BigDecimal bd ? bd</span>
+<span class="fc bfc" id="L208" title="All 2 branches covered.">                        : row[5] != null ? new BigDecimal(row[5].toString())</span>
+<span class="fc" id="L209">                        : BigDecimal.ZERO)</span>
+<span class="fc" id="L210">                .build();</span>
+    }
+
+    /** Null-safe conversion of a DB aggregate value to {@code long}. */
+    private long toLong(Object value) {
+<span class="fc bfc" id="L215" title="All 2 branches covered.">        return value instanceof Number n ? n.longValue() : 0L;</span>
+    }
+
+    /**
+     * Maps day-of-week count rows from
+     * {@link in.dicepay.reimbursement.repository.ExpenseClaimRepository#countByDayOfWeek}
+     * to a {@link WeeklyClaimStatsDTO}.
+     *
+     * &lt;p&gt;Each input row is {@code [dayOfWeek (int 1–7), count (long)]}
+     * following the ISO convention (Mon = 1 … Sun = 7).
+     * Missing days are filled with zero.&lt;/p&gt;
+     *
+     * @param rows the GROUP BY result rows
+     * @return the weekly stats DTO with all 7 days populated
+     */
+    public WeeklyClaimStatsDTO toWeeklyStatsDTO(List&lt;Object[]&gt; rows) {
+<span class="fc" id="L231">        String[] dayNames = {&quot;Mon&quot;, &quot;Tue&quot;, &quot;Wed&quot;, &quot;Thu&quot;, &quot;Fri&quot;, &quot;Sat&quot;, &quot;Sun&quot;};</span>
+<span class="fc" id="L232">        long[] buckets = new long[7];</span>
+
+<span class="fc bfc" id="L234" title="All 2 branches covered.">        for (Object[] row : rows) {</span>
+<span class="fc" id="L235">            int dow = ((Number) row[0]).intValue(); // ISO: 1 (Mon) – 7 (Sun)</span>
+<span class="fc" id="L236">            long count = ((Number) row[1]).longValue();</span>
+<span class="pc bpc" id="L237" title="2 of 4 branches missed.">            if (dow &gt;= 1 &amp;&amp; dow &lt;= 7) {</span>
+<span class="fc" id="L238">                buckets[dow - 1] = count;</span>
+            }
+<span class="fc" id="L240">        }</span>
+
+<span class="fc" id="L242">        List&lt;WeeklyClaimStatsDTO.DayCount&gt; data = new ArrayList&lt;&gt;();</span>
+<span class="fc bfc" id="L243" title="All 2 branches covered.">        for (int i = 0; i &lt; 7; i++) {</span>
+<span class="fc" id="L244">            data.add(WeeklyClaimStatsDTO.DayCount.builder()</span>
+<span class="fc" id="L245">                    .day(dayNames[i])</span>
+<span class="fc" id="L246">                    .claims(buckets[i])</span>
+<span class="fc" id="L247">                    .build());</span>
+        }
+
+<span class="fc" id="L250">        return WeeklyClaimStatsDTO.builder().data(data).build();</span>
+    }
+}
+
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.11.202310140853</span></div></body></html>

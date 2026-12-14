@@ -1,0 +1,154 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>AdminReportsController.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">Employee Expense Reimbursement System</a> &gt; <a href="index.source.html" class="el_package">in.dicepay.reimbursement.controller</a> &gt; <span class="el_source">AdminReportsController.java</span></div><h1>AdminReportsController.java</h1><pre class="source lang-java linenums">package in.dicepay.reimbursement.controller;
+
+import in.dicepay.reimbursement.dto.report.AnalyticsDTO;
+import in.dicepay.reimbursement.dto.report.CategoryBreakdownDTO;
+import in.dicepay.reimbursement.dto.report.ReportEmailRequestDTO;
+import in.dicepay.reimbursement.dto.report.ReportSummaryDTO;
+import in.dicepay.reimbursement.dto.report.TopClaimantDTO;
+import in.dicepay.reimbursement.dto.report.TrendDataPointDTO;
+import in.dicepay.reimbursement.service.ReportService;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
+
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * REST controller for admin report &amp; analytics endpoints.
+ *
+ * &lt;p&gt;All endpoints are under {@code /admin/reports} and are secured
+ * to ADMIN role via the security configuration ({@code /admin/**}).&lt;/p&gt;
+ *
+ * &lt;h3&gt;Endpoints&lt;/h3&gt;
+ * &lt;ul&gt;
+ *   &lt;li&gt;{@code GET /admin/reports/summary}           — KPI summary&lt;/li&gt;
+ *   &lt;li&gt;{@code GET /admin/reports/analytics}          — Operational analytics (SLA, distribution, reopen, MoM)&lt;/li&gt;
+ *   &lt;li&gt;{@code GET /admin/reports/trends}             — Monthly trends&lt;/li&gt;
+ *   &lt;li&gt;{@code GET /admin/reports/category-breakdown} — By expense category&lt;/li&gt;
+ *   &lt;li&gt;{@code GET /admin/reports/top-claimants}      — Top claimants by amount&lt;/li&gt;
+ *   &lt;li&gt;{@code GET /admin/reports/export/csv}         — Streaming CSV export&lt;/li&gt;
+ * &lt;/ul&gt;
+ */
+<span class="fc" id="L46">@Slf4j</span>
+@RestController
+@RequestMapping(&quot;/admin/reports&quot;)
+@RequiredArgsConstructor
+public class AdminReportsController {
+
+    private final ReportService reportService;
+
+    /**
+     * High-level KPI summary for the reports dashboard.
+     */
+    @GetMapping(&quot;/summary&quot;)
+    public ResponseEntity&lt;ReportSummaryDTO&gt; getSummary() {
+<span class="fc" id="L59">        log.info(&quot;GET /admin/reports/summary&quot;);</span>
+<span class="fc" id="L60">        return ResponseEntity.ok(reportService.getSummary());</span>
+    }
+
+    /**
+     * Operational analytics: SLA/aging, approval-time distribution,
+     * reopen insights, and month-over-month comparison.
+     */
+    @GetMapping(&quot;/analytics&quot;)
+    public ResponseEntity&lt;AnalyticsDTO&gt; getAnalytics() {
+<span class="fc" id="L69">        log.info(&quot;GET /admin/reports/analytics&quot;);</span>
+<span class="fc" id="L70">        return ResponseEntity.ok(reportService.getAnalytics());</span>
+    }
+
+    /**
+     * Monthly trends for charts.
+     *
+     * @param months number of months to look back (default 12, max 24)
+     */
+    @GetMapping(&quot;/trends&quot;)
+    public ResponseEntity&lt;List&lt;TrendDataPointDTO&gt;&gt; getTrends(
+            @RequestParam(value = &quot;months&quot;, defaultValue = &quot;12&quot;) int months) {
+<span class="fc" id="L81">        log.info(&quot;GET /admin/reports/trends — months: {}&quot;, months);</span>
+<span class="fc" id="L82">        return ResponseEntity.ok(reportService.getMonthlyTrends(months));</span>
+    }
+
+    /**
+     * Breakdown of claims by expense category.
+     */
+    @GetMapping(&quot;/category-breakdown&quot;)
+    public ResponseEntity&lt;List&lt;CategoryBreakdownDTO&gt;&gt; getCategoryBreakdown(
+            @RequestParam(value = &quot;from&quot;, required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(value = &quot;to&quot;, required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+<span class="fc" id="L94">        log.info(&quot;GET /admin/reports/category-breakdown — from: {}, to: {}&quot;, from, to);</span>
+<span class="fc" id="L95">        return ResponseEntity.ok(reportService.getCategoryBreakdown(from, to));</span>
+    }
+
+    /**
+     * Top claimants by total claimed amount.
+     */
+    @GetMapping(&quot;/top-claimants&quot;)
+    public ResponseEntity&lt;List&lt;TopClaimantDTO&gt;&gt; getTopClaimants(
+            @RequestParam(value = &quot;limit&quot;, defaultValue = &quot;10&quot;) int limit,
+            @RequestParam(value = &quot;from&quot;, required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(value = &quot;to&quot;, required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+<span class="fc" id="L108">        log.info(&quot;GET /admin/reports/top-claimants — limit: {}, from: {}, to: {}&quot;, limit, from, to);</span>
+<span class="fc" id="L109">        return ResponseEntity.ok(reportService.getTopClaimants(limit, from, to));</span>
+    }
+
+    /**
+     * Streams all matching claims as a CSV file download.
+     * Uses {@link StreamingResponseBody} to avoid memory issues with large datasets.
+     */
+    @GetMapping(&quot;/export/csv&quot;)
+    public ResponseEntity&lt;StreamingResponseBody&gt; exportCsv(
+            @RequestParam(value = &quot;status&quot;, required = false) String status,
+            @RequestParam(value = &quot;from&quot;, required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(value = &quot;to&quot;, required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+
+<span class="fc" id="L124">        log.info(&quot;GET /admin/reports/export/csv — status: {}, from: {}, to: {}&quot;, status, from, to);</span>
+
+<span class="fc" id="L126">        String filename = &quot;claims-report-&quot; + LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE) + &quot;.csv&quot;;</span>
+
+<span class="fc" id="L128">        StreamingResponseBody stream = out -&gt; reportService.streamClaimsCsv(status, from, to, out);</span>
+
+<span class="fc" id="L130">        HttpHeaders headers = new HttpHeaders();</span>
+<span class="fc" id="L131">        headers.set(HttpHeaders.CONTENT_DISPOSITION, &quot;attachment; filename=\&quot;&quot; + filename + &quot;\&quot;&quot;);</span>
+<span class="fc" id="L132">        headers.setContentType(MediaType.parseMediaType(&quot;text/csv; charset=UTF-8&quot;));</span>
+
+<span class="fc" id="L134">        return ResponseEntity.ok().headers(headers).body(stream);</span>
+    }
+
+    /**
+     * Generates CSV report and sends it to an email address.
+     */
+    @PostMapping(&quot;/email&quot;)
+    public ResponseEntity&lt;Map&lt;String, String&gt;&gt; emailCsvReport(@Valid @RequestBody ReportEmailRequestDTO request) {
+<span class="fc" id="L142">        log.info(&quot;POST /admin/reports/email — to: {}, status: {}, from: {}, to: {}&quot;,</span>
+<span class="fc" id="L143">                request.getEmail(), request.getStatus(), request.getFrom(), request.getTo());</span>
+
+<span class="fc" id="L145">        reportService.emailClaimsCsvReport(</span>
+<span class="fc" id="L146">                request.getEmail(),</span>
+<span class="fc" id="L147">                request.getStatus(),</span>
+<span class="fc" id="L148">                request.getFrom(),</span>
+<span class="fc" id="L149">                request.getTo());</span>
+
+<span class="fc" id="L151">        return ResponseEntity.ok(Map.of(&quot;message&quot;, &quot;Report sent successfully&quot;));</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.11.202310140853</span></div></body></html>

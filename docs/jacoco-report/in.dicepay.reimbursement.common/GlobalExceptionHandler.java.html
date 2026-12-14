@@ -1,0 +1,304 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>GlobalExceptionHandler.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">Employee Expense Reimbursement System</a> &gt; <a href="index.source.html" class="el_package">in.dicepay.reimbursement.common</a> &gt; <span class="el_source">GlobalExceptionHandler.java</span></div><h1>GlobalExceptionHandler.java</h1><pre class="source lang-java linenums">package in.dicepay.reimbursement.common;
+
+import jakarta.validation.ConstraintViolationException;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.AuthenticationException;
+import org.springframework.validation.FieldError;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
+
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.UUID;
+import java.util.stream.Collectors;
+
+/**
+ * Centralised REST exception handler.
+ *
+ * &lt;p&gt;Every exception that escapes a controller is caught here and converted
+ * into a uniform {@link ApiErrorResponse}. Handlers are ordered from most
+ * specific to least specific.&lt;/p&gt;
+ *
+ * &lt;h3&gt;Design decisions&lt;/h3&gt;
+ * &lt;ul&gt;
+ *   &lt;li&gt;Each response includes a unique {@code traceId} for log correlation.&lt;/li&gt;
+ *   &lt;li&gt;Validation errors are returned as a structured list so front-ends can
+ *       map them to individual form fields.&lt;/li&gt;
+ *   &lt;li&gt;{@link BusinessException} subclasses carry their own HTTP status,
+ *       eliminating the need for {@code instanceof} chains.&lt;/li&gt;
+ *   &lt;li&gt;Security exceptions are handled explicitly so that Spring Security's
+ *       default HTML error pages are never exposed to API consumers.&lt;/li&gt;
+ *   &lt;li&gt;The catch-all handler logs the full stack trace but returns only a
+ *       safe, opaque message to the client.&lt;/li&gt;
+ * 
+ * &lt;/ul&gt;
+ * @author Nidhishaa
+ */
+<span class="fc" id="L47">@Slf4j</span>
+@RestControllerAdvice
+<span class="fc" id="L49">public class GlobalExceptionHandler {</span>
+
+    // ==================================================================
+    // Validation
+    // ==================================================================
+
+    /**
+     * Bean Validation failures from {@code @Valid} on request bodies.
+     * Returns a structured list of per-field errors.
+     */
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    public ResponseEntity&lt;ApiErrorResponse&gt; handleValidationException(
+            MethodArgumentNotValidException ex) {
+
+<span class="fc" id="L63">        List&lt;ApiErrorResponse.ValidationError&gt; fieldErrors =</span>
+<span class="fc" id="L64">                ex.getBindingResult()</span>
+<span class="fc" id="L65">                        .getFieldErrors()</span>
+<span class="fc" id="L66">                        .stream()</span>
+<span class="fc" id="L67">                        .map(this::toValidationError)</span>
+<span class="fc" id="L68">                        .collect(Collectors.toList());</span>
+
+<span class="fc" id="L70">        log.warn(&quot;Validation failed: {}&quot;, fieldErrors);</span>
+
+<span class="fc" id="L72">        return buildResponse(HttpStatus.BAD_REQUEST, &quot;Validation failed&quot;, fieldErrors);</span>
+    }
+
+    /**
+     * Constraint violations from {@code @Validated} on path / query params.
+     */
+    @ExceptionHandler(ConstraintViolationException.class)
+    public ResponseEntity&lt;ApiErrorResponse&gt; handleConstraintViolation(
+            ConstraintViolationException ex) {
+
+<span class="fc" id="L82">        List&lt;ApiErrorResponse.ValidationError&gt; errors =</span>
+<span class="fc" id="L83">                ex.getConstraintViolations()</span>
+<span class="fc" id="L84">                        .stream()</span>
+<span class="fc" id="L85">                        .map(cv -&gt; new ApiErrorResponse.ValidationError(</span>
+<span class="fc" id="L86">                                cv.getPropertyPath().toString(),</span>
+<span class="fc" id="L87">                                cv.getMessage()))</span>
+<span class="fc" id="L88">                        .collect(Collectors.toList());</span>
+
+<span class="fc" id="L90">        log.warn(&quot;Constraint violation: {}&quot;, errors);</span>
+
+<span class="fc" id="L92">        return buildResponse(HttpStatus.BAD_REQUEST, &quot;Validation failed&quot;, errors);</span>
+    }
+
+    // ==================================================================
+    // Bad requests (malformed input, wrong types, missing params)
+    // ==================================================================
+
+    /**
+     * Malformed or unreadable JSON body.
+     *  @author Nidhishaa
+     */
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity&lt;ApiErrorResponse&gt; handleUnreadableBody(
+            HttpMessageNotReadableException ex) {
+
+<span class="fc" id="L107">        log.warn(&quot;Malformed request body: {}&quot;, ex.getMessage());</span>
+
+<span class="fc" id="L109">        return buildResponse(HttpStatus.BAD_REQUEST,</span>
+                &quot;Malformed request body — check JSON syntax and field types&quot;, null);
+    }
+
+    /**
+     * Query / path parameter type mismatch (e.g. string where UUID expected).
+     */
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity&lt;ApiErrorResponse&gt; handleTypeMismatch(
+            MethodArgumentTypeMismatchException ex) {
+
+<span class="fc" id="L120">        String paramName = ex.getName();</span>
+<span class="fc" id="L121">        Class&lt;?&gt; requiredType = ex.getRequiredType();</span>
+<span class="fc bfc" id="L122" title="All 2 branches covered.">        String expected = requiredType != null</span>
+<span class="fc" id="L123">                ? requiredType.getSimpleName()</span>
+<span class="fc" id="L124">                : &quot;unknown&quot;;</span>
+
+<span class="fc" id="L126">        log.warn(&quot;Type mismatch for param '{}': expected {}&quot;, paramName, expected);</span>
+
+<span class="fc" id="L128">        return buildResponse(HttpStatus.BAD_REQUEST,</span>
+                &quot;Parameter '&quot; + paramName + &quot;' must be of type &quot; + expected, null);
+    }
+
+    /**
+     * Required request parameter missing.
+     *  @author Nidhishaa
+     */
+    @ExceptionHandler(MissingServletRequestParameterException.class)
+    public ResponseEntity&lt;ApiErrorResponse&gt; handleMissingParam(
+            MissingServletRequestParameterException ex) {
+
+<span class="fc" id="L140">        log.warn(&quot;Missing required parameter: {}&quot;, ex.getParameterName());</span>
+
+<span class="fc" id="L142">        return buildResponse(HttpStatus.BAD_REQUEST,</span>
+<span class="fc" id="L143">                &quot;Required parameter '&quot; + ex.getParameterName() + &quot;' is missing&quot;, null);</span>
+    }
+
+    /**
+     * HTTP method not supported on an endpoint.
+     */
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity&lt;ApiErrorResponse&gt; handleMethodNotSupported(
+            HttpRequestMethodNotSupportedException ex) {
+
+<span class="fc" id="L153">        return buildResponse(HttpStatus.METHOD_NOT_ALLOWED,</span>
+<span class="fc" id="L154">                &quot;HTTP method '&quot; + ex.getMethod() + &quot;' is not supported for this endpoint&quot;, null);</span>
+    }
+
+    // ==================================================================
+    // File upload errors
+    // ==================================================================
+
+    /**
+     * Uploaded file exceeds the configured maximum size.
+     */
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity&lt;ApiErrorResponse&gt; handleMaxUploadSize(
+            MaxUploadSizeExceededException ex) {
+
+<span class="fc" id="L168">        log.warn(&quot;File upload size exceeded: {}&quot;, ex.getMessage());</span>
+
+<span class="fc" id="L170">        return buildResponse(HttpStatus.BAD_REQUEST,</span>
+                &quot;File upload exceeds the maximum allowed size. Maximum file size is 5 MB.&quot;, null);
+    }
+
+    // ==================================================================
+    // Domain / business exceptions
+    // ==================================================================
+
+    /**
+     * Catches any {@link BusinessException} subclass and uses its
+     * embedded HTTP status — no instanceof chains needed.
+     */
+    @ExceptionHandler(BusinessException.class)
+    public ResponseEntity&lt;ApiErrorResponse&gt; handleBusinessException(BusinessException ex) {
+
+<span class="fc" id="L185">        log.warn(&quot;Business rule violation [{}]: {}&quot;, ex.getHttpStatus(), ex.getMessage());</span>
+
+<span class="fc" id="L187">        return buildResponse(ex.getHttpStatus(), ex.getMessage(), null);</span>
+    }
+
+    /**
+     * Legacy / third-party code that throws {@link IllegalArgumentException}.
+     */
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ResponseEntity&lt;ApiErrorResponse&gt; handleIllegalArgument(IllegalArgumentException ex) {
+
+<span class="fc" id="L196">        log.warn(&quot;Illegal argument: {}&quot;, ex.getMessage());</span>
+
+<span class="fc" id="L198">        return buildResponse(HttpStatus.BAD_REQUEST, ex.getMessage(), null);</span>
+    }
+
+    // ==================================================================
+    // Security exceptions
+    // ==================================================================
+
+    /**
+     * Handles authentication failures (invalid / missing credentials).
+     * Ensures the API returns JSON instead of Spring Security's default
+     * HTML redirect / error page.
+     * @author Nidhishaa
+     */
+    @ExceptionHandler(AuthenticationException.class)
+    public ResponseEntity&lt;ApiErrorResponse&gt; handleAuthentication(AuthenticationException ex) {
+
+<span class="fc" id="L214">        log.warn(&quot;Authentication failure: {}&quot;, ex.getMessage());</span>
+
+<span class="fc" id="L216">        return buildResponse(HttpStatus.UNAUTHORIZED,</span>
+                &quot;Authentication required — please provide valid credentials&quot;, null);
+    }
+
+    /**
+     * Handles authorisation failures (authenticated but insufficient role).
+     * @author Nidhishaa
+     */
+    @ExceptionHandler(AccessDeniedException.class)
+    public ResponseEntity&lt;ApiErrorResponse&gt; handleAccessDenied(AccessDeniedException ex) {
+
+<span class="fc" id="L227">        log.warn(&quot;Access denied: {}&quot;, ex.getMessage());</span>
+
+<span class="fc" id="L229">        return buildResponse(HttpStatus.FORBIDDEN,</span>
+                &quot;You do not have permission to perform this action&quot;, null);
+    }
+
+    // ==================================================================
+    // 404 — no handler found
+    // ==================================================================
+
+    /**
+     * Spring's own &quot;no static resource / handler found&quot; exception.
+     * @author Nidhishaa
+     */
+    @ExceptionHandler(NoResourceFoundException.class)
+    public ResponseEntity&lt;ApiErrorResponse&gt; handleNoResource(NoResourceFoundException ex) {
+
+<span class="fc" id="L244">        return buildResponse(HttpStatus.NOT_FOUND,</span>
+                &quot;The requested resource was not found&quot;, null);
+    }
+
+    // ==================================================================
+    // Catch-all
+    // ==================================================================
+
+    /**
+     * Last line of defence. Logs the full exception internally; returns
+     * only a safe, opaque message to the client.
+     */
+    @ExceptionHandler(Exception.class)
+    public ResponseEntity&lt;ApiErrorResponse&gt; handleUnexpected(Exception ex) {
+
+<span class="fc" id="L259">        String traceId = UUID.randomUUID().toString();</span>
+<span class="fc" id="L260">        log.error(&quot;Unexpected error [traceId={}]&quot;, traceId, ex);</span>
+
+<span class="fc" id="L262">        ApiErrorResponse body = ApiErrorResponse.builder()</span>
+<span class="fc" id="L263">                .status(HttpStatus.INTERNAL_SERVER_ERROR.value())</span>
+<span class="fc" id="L264">                .error(HttpStatus.INTERNAL_SERVER_ERROR.getReasonPhrase())</span>
+<span class="fc" id="L265">                .message(&quot;An unexpected error occurred. Reference: &quot; + traceId)</span>
+<span class="fc" id="L266">                .traceId(traceId)</span>
+<span class="fc" id="L267">                .timestamp(OffsetDateTime.now())</span>
+<span class="fc" id="L268">                .build();</span>
+
+<span class="fc" id="L270">        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(body);</span>
+    }
+
+    // ==================================================================
+    // Helpers
+    // ==================================================================
+
+    private ApiErrorResponse.ValidationError toValidationError(FieldError fe) {
+<span class="fc" id="L278">        return new ApiErrorResponse.ValidationError(</span>
+<span class="fc" id="L279">                fe.getField(),</span>
+<span class="fc" id="L280">                fe.getDefaultMessage()</span>
+        );
+    }
+
+    private ResponseEntity&lt;ApiErrorResponse&gt; buildResponse(
+            HttpStatus status,
+            String message,
+            List&lt;ApiErrorResponse.ValidationError&gt; errors) {
+
+<span class="fc" id="L289">        String traceId = UUID.randomUUID().toString();</span>
+<span class="fc" id="L290">        log.info(&quot;[traceId={}] Responding with {} — {}&quot;, traceId, status.value(), message);</span>
+
+<span class="fc" id="L292">        ApiErrorResponse body = ApiErrorResponse.builder()</span>
+<span class="fc" id="L293">                .status(status.value())</span>
+<span class="fc" id="L294">                .error(status.getReasonPhrase())</span>
+<span class="fc" id="L295">                .message(message)</span>
+<span class="fc" id="L296">                .errors(errors)</span>
+<span class="fc" id="L297">                .traceId(traceId)</span>
+<span class="fc" id="L298">                .timestamp(OffsetDateTime.now())</span>
+<span class="fc" id="L299">                .build();</span>
+
+<span class="fc" id="L301">        return ResponseEntity.status(status).body(body);</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.11.202310140853</span></div></body></html>

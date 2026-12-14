@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>ExpenseClaimEntityValidator.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">Employee Expense Reimbursement System</a> &gt; <a href="index.source.html" class="el_package">in.dicepay.reimbursement.validation</a> &gt; <span class="el_source">ExpenseClaimEntityValidator.java</span></div><h1>ExpenseClaimEntityValidator.java</h1><pre class="source lang-java linenums">package in.dicepay.reimbursement.validation;
+
+import in.dicepay.reimbursement.enums.ClaimStatus;
+import in.dicepay.reimbursement.model.ExpenseClaim;
+import jakarta.validation.ConstraintValidator;
+import jakarta.validation.ConstraintValidatorContext;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.math.BigDecimal;
+
+/**
+ * Validates an {@link ExpenseClaim} entity against the business rules
+ * that mirror the database CHECK constraints.
+ *
+ * &lt;p&gt;This validator is triggered automatically by JPA/Hibernate on
+ * pre-persist and pre-update when the entity is annotated with
+ * {@link ValidExpenseClaim}.&lt;/p&gt;
+ *
+ * &lt;h3&gt;Rules enforced&lt;/h3&gt;
+ * &lt;ul&gt;
+ *   &lt;li&gt;{@code amount &gt; 0}&lt;/li&gt;
+ *   &lt;li&gt;PENDING → {@code reviewedBy} IS NULL AND {@code reviewedAt} IS NULL&lt;/li&gt;
+ *   &lt;li&gt;APPROVED / REJECTED / REQUEST_FOR_REOPENING → {@code reviewedBy} IS NOT NULL AND {@code reviewedAt} IS NOT NULL&lt;/li&gt;
+ * &lt;/ul&gt;
+ */
+<span class="fc" id="L27">public class ExpenseClaimEntityValidator</span>
+        implements ConstraintValidator&lt;ValidExpenseClaim, ExpenseClaim&gt; {
+
+<span class="fc" id="L30">    private static final Logger log = LoggerFactory.getLogger(ExpenseClaimEntityValidator.class);</span>
+
+    @Override
+    public void initialize(ValidExpenseClaim constraintAnnotation) {
+        // No initialization required
+<span class="fc" id="L35">    }</span>
+
+    @Override
+    public boolean isValid(ExpenseClaim claim, ConstraintValidatorContext context) {
+<span class="fc bfc" id="L39" title="All 2 branches covered.">        if (claim == null) {</span>
+<span class="fc" id="L40">            return true; // @NotNull handles null checks separately</span>
+        }
+
+<span class="fc" id="L43">        log.debug(&quot;Validating ExpenseClaim entity — claimId: {}, status: {}&quot;, claim.getId(), claim.getStatus());</span>
+<span class="fc" id="L44">        boolean valid = true;</span>
+
+        // Disable the default message so we can add field-specific violations
+<span class="fc" id="L47">        context.disableDefaultConstraintViolation();</span>
+
+        // 1. Amount must be positive
+<span class="fc bfc" id="L50" title="All 4 branches covered.">        if (claim.getAmount() == null || claim.getAmount().compareTo(BigDecimal.ZERO) &lt;= 0) {</span>
+<span class="fc" id="L51">            context.buildConstraintViolationWithTemplate(&quot;Amount must be greater than zero&quot;)</span>
+<span class="fc" id="L52">                    .addPropertyNode(&quot;amount&quot;)</span>
+<span class="fc" id="L53">                    .addConstraintViolation();</span>
+<span class="fc" id="L54">            valid = false;</span>
+        }
+
+        // 2. Status-review consistency
+<span class="fc" id="L58">        ClaimStatus status = claim.getStatus();</span>
+<span class="fc bfc" id="L59" title="All 2 branches covered.">        boolean hasReviewer = claim.getReviewedBy() != null;</span>
+<span class="fc bfc" id="L60" title="All 2 branches covered.">        boolean hasReviewedAt = claim.getReviewedAt() != null;</span>
+
+<span class="fc bfc" id="L62" title="All 2 branches covered.">        if (status == ClaimStatus.PENDING) {</span>
+<span class="fc bfc" id="L63" title="All 2 branches covered.">            if (hasReviewer) {</span>
+<span class="fc" id="L64">                context.buildConstraintViolationWithTemplate(</span>
+                                &quot;A PENDING claim must not have a reviewer assigned&quot;)
+<span class="fc" id="L66">                        .addPropertyNode(&quot;reviewedBy&quot;)</span>
+<span class="fc" id="L67">                        .addConstraintViolation();</span>
+<span class="fc" id="L68">                valid = false;</span>
+            }
+<span class="fc bfc" id="L70" title="All 2 branches covered.">            if (hasReviewedAt) {</span>
+<span class="fc" id="L71">                context.buildConstraintViolationWithTemplate(</span>
+                                &quot;A PENDING claim must not have a reviewed-at timestamp&quot;)
+<span class="fc" id="L73">                        .addPropertyNode(&quot;reviewedAt&quot;)</span>
+<span class="fc" id="L74">                        .addConstraintViolation();</span>
+<span class="fc" id="L75">                valid = false;</span>
+            }
+<span class="pc bpc" id="L77" title="1 of 6 branches missed.">        } else if (status == ClaimStatus.APPROVED || status == ClaimStatus.REJECTED</span>
+                || status == ClaimStatus.REQUEST_FOR_REOPENING) {
+<span class="fc bfc" id="L79" title="All 2 branches covered.">            if (!hasReviewer) {</span>
+<span class="fc" id="L80">                context.buildConstraintViolationWithTemplate(</span>
+                                &quot;A &quot; + status + &quot; claim must have a reviewer assigned&quot;)
+<span class="fc" id="L82">                        .addPropertyNode(&quot;reviewedBy&quot;)</span>
+<span class="fc" id="L83">                        .addConstraintViolation();</span>
+<span class="fc" id="L84">                valid = false;</span>
+            }
+<span class="fc bfc" id="L86" title="All 2 branches covered.">            if (!hasReviewedAt) {</span>
+<span class="fc" id="L87">                context.buildConstraintViolationWithTemplate(</span>
+                                &quot;A &quot; + status + &quot; claim must have a reviewed-at timestamp&quot;)
+<span class="fc" id="L89">                        .addPropertyNode(&quot;reviewedAt&quot;)</span>
+<span class="fc" id="L90">                        .addConstraintViolation();</span>
+<span class="fc" id="L91">                valid = false;</span>
+            }
+        }
+
+<span class="fc bfc" id="L95" title="All 2 branches covered.">        if (!valid) {</span>
+<span class="fc" id="L96">            log.warn(&quot;ExpenseClaim entity validation failed — claimId: {}, status: {}&quot;, claim.getId(), status);</span>
+        }
+
+<span class="fc" id="L99">        return valid;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.11.202310140853</span></div></body></html>

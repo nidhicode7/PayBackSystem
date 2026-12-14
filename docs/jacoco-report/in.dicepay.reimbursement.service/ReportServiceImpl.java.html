@@ -1,0 +1,682 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>ReportServiceImpl.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">Employee Expense Reimbursement System</a> &gt; <a href="index.source.html" class="el_package">in.dicepay.reimbursement.service</a> &gt; <span class="el_source">ReportServiceImpl.java</span></div><h1>ReportServiceImpl.java</h1><pre class="source lang-java linenums">package in.dicepay.reimbursement.service;
+
+import in.dicepay.reimbursement.dto.ExpenseClaimSearchCriteria;
+import in.dicepay.reimbursement.dto.report.AnalyticsDTO;
+import in.dicepay.reimbursement.dto.report.CategoryBreakdownDTO;
+import in.dicepay.reimbursement.dto.report.ReportSummaryDTO;
+import in.dicepay.reimbursement.dto.report.TopClaimantDTO;
+import in.dicepay.reimbursement.dto.report.TrendDataPointDTO;
+import in.dicepay.reimbursement.enums.ClaimStatus;
+import in.dicepay.reimbursement.model.ExpenseClaim;
+import in.dicepay.reimbursement.repository.ExpenseClaimRepository;
+import in.dicepay.reimbursement.repository.UserRepository;
+import in.dicepay.reimbursement.repository.spec.ExpenseClaimSpecifications;
+import in.dicepay.reimbursement.util.EmailService;
+import in.dicepay.reimbursement.model.User;
+import in.dicepay.reimbursement.common.ResourceNotFoundException;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.TypedQuery;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.cache.annotation.Cacheable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.io.ByteArrayOutputStream;
+import java.io.OutputStream;
+import java.io.OutputStreamWriter;
+import java.io.PrintWriter;
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * Implementation of {@link ReportService} using JPA/JPQL aggregate queries.
+ * All reads are {@code readOnly} transactions for performance.
+ */
+<span class="fc" id="L45">@Slf4j</span>
+@Service
+@RequiredArgsConstructor
+public class ReportServiceImpl implements ReportService {
+
+    private final ExpenseClaimRepository claimRepository;
+    private final EntityManager entityManager;
+    private final EmailService emailService;
+    private final UserRepository userRepository;
+
+    // ── Summary KPIs ────────────────────────────────────────────────────
+
+    @Override
+    @Transactional(readOnly = true)
+    @Cacheable(value = &quot;reportSummary&quot;, key = &quot;'global'&quot;)
+    public ReportSummaryDTO getSummary() {
+<span class="fc" id="L61">        log.info(&quot;Generating report summary KPIs&quot;);</span>
+
+<span class="fc" id="L63">        List&lt;Object[]&gt; rows = claimRepository.getDashboardAggregates();</span>
+<span class="pc bpc" id="L64" title="1 of 6 branches missed.">        Object[] row = (rows == null || rows.isEmpty() || rows.get(0) == null)</span>
+<span class="fc" id="L65">                ? new Object[]{0L, 0L, 0L, 0L, 0L, BigDecimal.ZERO}</span>
+<span class="fc" id="L66">                : rows.get(0);</span>
+
+<span class="fc" id="L68">        long total = toLong(row[0]);</span>
+<span class="fc" id="L69">        long pending = toLong(row[1]);</span>
+<span class="fc" id="L70">        long approved = toLong(row[2]);</span>
+<span class="fc" id="L71">        long rejected = toLong(row[3]);</span>
+<span class="fc" id="L72">        long reopenRequested = toLong(row[4]);</span>
+<span class="fc" id="L73">        BigDecimal totalAmount = toBigDecimal(row[5]);</span>
+
+        // Per-status amounts
+<span class="fc" id="L76">        BigDecimal pendingAmount = sumAmountByStatus(ClaimStatus.PENDING);</span>
+<span class="fc" id="L77">        BigDecimal approvedAmount = sumAmountByStatus(ClaimStatus.APPROVED);</span>
+<span class="fc" id="L78">        BigDecimal rejectedAmount = sumAmountByStatus(ClaimStatus.REJECTED);</span>
+
+        // Avg approval time
+<span class="fc" id="L81">        double avgHours = getAvgApprovalTimeHours();</span>
+
+        // Rates
+<span class="fc" id="L84">        long reviewed = approved + rejected;</span>
+<span class="fc bfc" id="L85" title="All 2 branches covered.">        double approvalRate = reviewed &gt; 0 ? (approved * 100.0) / reviewed : 0.0;</span>
+<span class="fc bfc" id="L86" title="All 2 branches covered.">        double rejectionRate = reviewed &gt; 0 ? (rejected * 100.0) / reviewed : 0.0;</span>
+
+<span class="fc" id="L88">        log.info(&quot;Report summary generated — total: {}, pending: {}, approved: {}, rejected: {}&quot;,</span>
+<span class="fc" id="L89">                total, pending, approved, rejected);</span>
+
+<span class="fc" id="L91">        return ReportSummaryDTO.builder()</span>
+<span class="fc" id="L92">                .totalClaims(total)</span>
+<span class="fc" id="L93">                .pendingClaims(pending)</span>
+<span class="fc" id="L94">                .approvedClaims(approved)</span>
+<span class="fc" id="L95">                .rejectedClaims(rejected)</span>
+<span class="fc" id="L96">                .reopenRequestedClaims(reopenRequested)</span>
+<span class="fc" id="L97">                .totalAmount(totalAmount)</span>
+<span class="fc" id="L98">                .pendingAmount(pendingAmount)</span>
+<span class="fc" id="L99">                .approvedAmount(approvedAmount)</span>
+<span class="fc" id="L100">                .rejectedAmount(rejectedAmount)</span>
+<span class="fc" id="L101">                .avgApprovalTimeHours(Math.round(avgHours * 100.0) / 100.0)</span>
+<span class="fc" id="L102">                .approvalRate(Math.round(approvalRate * 100.0) / 100.0)</span>
+<span class="fc" id="L103">                .rejectionRate(Math.round(rejectionRate * 100.0) / 100.0)</span>
+<span class="fc" id="L104">                .build();</span>
+    }
+
+    // ── Monthly Trends ──────────────────────────────────────────────────
+
+    // ── Comprehensive Analytics ──────────────────────────────────────────
+
+    @Override
+    @Transactional(readOnly = true)
+    @Cacheable(value = &quot;reportAnalytics&quot;, key = &quot;'global'&quot;)
+    public AnalyticsDTO getAnalytics() {
+<span class="fc" id="L115">        log.info(&quot;Generating comprehensive analytics&quot;);</span>
+
+        // 1. SLA / Aging — counts of PENDING/REQUEST_FOR_REOPENING claims by age
+<span class="fc" id="L118">        long pendingOverThreeDays = 0, pendingOverFiveDays = 0, pendingOverSevenDays = 0, oldestPendingDays = 0;</span>
+        try {
+            @SuppressWarnings(&quot;unchecked&quot;)
+<span class="fc" id="L121">            List&lt;Object[]&gt; agingRows = entityManager.createNativeQuery(</span>
+                    &quot;SELECT &quot; +
+                            &quot;  COUNT(*) FILTER (WHERE EXTRACT(EPOCH FROM (NOW() - created_at)) / 86400 &gt; 3), &quot; +
+                            &quot;  COUNT(*) FILTER (WHERE EXTRACT(EPOCH FROM (NOW() - created_at)) / 86400 &gt; 5), &quot; +
+                            &quot;  COUNT(*) FILTER (WHERE EXTRACT(EPOCH FROM (NOW() - created_at)) / 86400 &gt; 7), &quot; +
+                            &quot;  COALESCE(MAX(EXTRACT(EPOCH FROM (NOW() - created_at)) / 86400), 0) &quot; +
+                            &quot;FROM expense_claims &quot; +
+                            &quot;WHERE status IN ('PENDING', 'REQUEST_FOR_REOPENING')&quot;
+<span class="fc" id="L129">            ).getResultList();</span>
+<span class="fc bfc" id="L130" title="All 4 branches covered.">            if (!agingRows.isEmpty() &amp;&amp; agingRows.get(0) != null) {</span>
+<span class="fc" id="L131">                Object[] agingRow = agingRows.get(0);</span>
+<span class="fc" id="L132">                pendingOverThreeDays = toLong(agingRow[0]);</span>
+<span class="fc" id="L133">                pendingOverFiveDays = toLong(agingRow[1]);</span>
+<span class="fc" id="L134">                pendingOverSevenDays = toLong(agingRow[2]);</span>
+<span class="fc" id="L135">                oldestPendingDays = (long) Math.floor(toDouble(agingRow[3]));</span>
+            }
+<span class="fc" id="L137">        } catch (Exception e) {</span>
+<span class="fc" id="L138">            log.warn(&quot;Failed to compute aging metrics&quot;, e);</span>
+<span class="fc" id="L139">        }</span>
+
+        // 2. Approval-Time Distribution — using (reviewed_at - created_at)
+<span class="fc" id="L142">        List&lt;AnalyticsDTO.ApprovalTimeBucket&gt; buckets = computeApprovalTimeBuckets();</span>
+
+        // 3. Reopen Insights
+<span class="fc" id="L145">        double reopenRate = 0;</span>
+<span class="fc" id="L146">        long reopenOpenOverFiveDays = 0;</span>
+<span class="fc" id="L147">        String topReopenCategory = &quot;—&quot;;</span>
+<span class="fc" id="L148">        long topReopenCategoryCount = 0;</span>
+<span class="fc" id="L149">        String topReopenEmployee = &quot;—&quot;;</span>
+<span class="fc" id="L150">        long topReopenEmployeeCount = 0;</span>
+
+        try {
+            // reopen rate
+<span class="fc" id="L154">            Object totalObj = entityManager.createQuery(</span>
+<span class="fc" id="L155">                    &quot;SELECT COUNT(c) FROM ExpenseClaim c&quot;).getSingleResult();</span>
+<span class="fc" id="L156">            long total = toLong(totalObj);</span>
+
+<span class="fc" id="L158">            Object reopenObj = entityManager.createQuery(</span>
+                    &quot;SELECT COUNT(c) FROM ExpenseClaim c WHERE c.status = :status&quot;)
+<span class="fc" id="L160">                    .setParameter(&quot;status&quot;, ClaimStatus.REQUEST_FOR_REOPENING)</span>
+<span class="fc" id="L161">                    .getSingleResult();</span>
+<span class="fc" id="L162">            long reopenCount = toLong(reopenObj);</span>
+<span class="fc bfc" id="L163" title="All 2 branches covered.">            reopenRate = total &gt; 0 ? (reopenCount * 100.0) / total : 0;</span>
+
+            // reopen &gt; 5 days
+<span class="fc" id="L166">            Object reopenOverFiveResult = entityManager.createNativeQuery(</span>
+                    &quot;SELECT COUNT(*) FROM expense_claims &quot; +
+                            &quot;WHERE status = 'REQUEST_FOR_REOPENING' &quot; +
+                            &quot;AND EXTRACT(EPOCH FROM (NOW() - created_at)) / 86400 &gt; 5&quot;
+<span class="fc" id="L170">            ).getSingleResult();</span>
+<span class="fc" id="L171">            reopenOpenOverFiveDays = toLong(reopenOverFiveResult);</span>
+
+            // Most reopened category
+            @SuppressWarnings(&quot;unchecked&quot;)
+<span class="fc" id="L175">            List&lt;Object[]&gt; catRows = entityManager.createQuery(</span>
+                    &quot;SELECT CAST(c.expenseType AS java.lang.String), COUNT(c) &quot; +
+                            &quot;FROM ExpenseClaim c WHERE c.status = :status &quot; +
+                            &quot;GROUP BY c.expenseType ORDER BY COUNT(c) DESC&quot;)
+<span class="fc" id="L179">                    .setParameter(&quot;status&quot;, ClaimStatus.REQUEST_FOR_REOPENING)</span>
+<span class="fc" id="L180">                    .setMaxResults(1)</span>
+<span class="fc" id="L181">                    .getResultList();</span>
+<span class="fc bfc" id="L182" title="All 2 branches covered.">            if (!catRows.isEmpty()) {</span>
+<span class="fc" id="L183">                topReopenCategory = String.valueOf(catRows.get(0)[0]);</span>
+<span class="fc" id="L184">                topReopenCategoryCount = toLong(catRows.get(0)[1]);</span>
+            }
+
+            // Top reopen employee
+            @SuppressWarnings(&quot;unchecked&quot;)
+<span class="fc" id="L189">            List&lt;Object[]&gt; empRows = entityManager.createQuery(</span>
+                    &quot;SELECT c.user.name, COUNT(c) &quot; +
+                            &quot;FROM ExpenseClaim c WHERE c.status = :status &quot; +
+                            &quot;GROUP BY c.user.name ORDER BY COUNT(c) DESC&quot;)
+<span class="fc" id="L193">                    .setParameter(&quot;status&quot;, ClaimStatus.REQUEST_FOR_REOPENING)</span>
+<span class="fc" id="L194">                    .setMaxResults(1)</span>
+<span class="fc" id="L195">                    .getResultList();</span>
+<span class="fc bfc" id="L196" title="All 2 branches covered.">            if (!empRows.isEmpty()) {</span>
+<span class="fc" id="L197">                topReopenEmployee = String.valueOf(empRows.get(0)[0]);</span>
+<span class="fc" id="L198">                topReopenEmployeeCount = toLong(empRows.get(0)[1]);</span>
+            }
+<span class="fc" id="L200">        } catch (Exception e) {</span>
+<span class="fc" id="L201">            log.warn(&quot;Failed to compute reopen insights&quot;, e);</span>
+<span class="fc" id="L202">        }</span>
+
+        // 4. Month-over-month comparison from trends
+<span class="fc" id="L205">        List&lt;TrendDataPointDTO&gt; recentTrends = getMonthlyTrends(2);</span>
+<span class="fc" id="L206">        AnalyticsDTO.MonthComparison monthComp = null;</span>
+<span class="fc bfc" id="L207" title="All 2 branches covered.">        if (recentTrends.size() &gt;= 2) {</span>
+<span class="fc" id="L208">            TrendDataPointDTO current = recentTrends.get(recentTrends.size() - 1);</span>
+<span class="fc" id="L209">            TrendDataPointDTO previous = recentTrends.get(recentTrends.size() - 2);</span>
+<span class="fc" id="L210">            monthComp = AnalyticsDTO.MonthComparison.builder()</span>
+<span class="fc" id="L211">                    .currentCount(current.getClaimCount())</span>
+<span class="fc" id="L212">                    .currentAmount(current.getTotalAmount())</span>
+<span class="fc" id="L213">                    .countDeltaPercent(pctChange(current.getClaimCount(), previous.getClaimCount()))</span>
+<span class="fc" id="L214">                    .amountDeltaPercent(pctChange(</span>
+<span class="fc" id="L215">                            current.getTotalAmount().doubleValue(),</span>
+<span class="fc" id="L216">                            previous.getTotalAmount().doubleValue()))</span>
+<span class="fc" id="L217">                    .build();</span>
+<span class="fc bfc" id="L218" title="All 2 branches covered.">        } else if (recentTrends.size() == 1) {</span>
+<span class="fc" id="L219">            TrendDataPointDTO current = recentTrends.get(0);</span>
+<span class="fc" id="L220">            monthComp = AnalyticsDTO.MonthComparison.builder()</span>
+<span class="fc" id="L221">                    .currentCount(current.getClaimCount())</span>
+<span class="fc" id="L222">                    .currentAmount(current.getTotalAmount())</span>
+<span class="fc" id="L223">                    .countDeltaPercent(null)</span>
+<span class="fc" id="L224">                    .amountDeltaPercent(null)</span>
+<span class="fc" id="L225">                    .build();</span>
+        }
+
+<span class="fc" id="L228">        log.info(&quot;Analytics generated — pendingOver3d: {}, reopenRate: {}%&quot;, pendingOverThreeDays, Math.round(reopenRate * 100.0) / 100.0);</span>
+
+<span class="fc" id="L230">        return AnalyticsDTO.builder()</span>
+<span class="fc" id="L231">                .pendingOver3Days(pendingOverThreeDays)</span>
+<span class="fc" id="L232">                .pendingOver5Days(pendingOverFiveDays)</span>
+<span class="fc" id="L233">                .pendingOver7Days(pendingOverSevenDays)</span>
+<span class="fc" id="L234">                .oldestPendingDays(oldestPendingDays)</span>
+<span class="fc" id="L235">                .approvalTimeDistribution(buckets)</span>
+<span class="fc" id="L236">                .reopenRatePercent(Math.round(reopenRate * 100.0) / 100.0)</span>
+<span class="fc" id="L237">                .reopenOpenOver5Days(reopenOpenOverFiveDays)</span>
+<span class="fc" id="L238">                .mostReopenedCategory(topReopenCategory)</span>
+<span class="fc" id="L239">                .mostReopenedCategoryCount(topReopenCategoryCount)</span>
+<span class="fc" id="L240">                .topReopenEmployee(topReopenEmployee)</span>
+<span class="fc" id="L241">                .topReopenEmployeeCount(topReopenEmployeeCount)</span>
+<span class="fc" id="L242">                .monthComparison(monthComp)</span>
+<span class="fc" id="L243">                .build();</span>
+    }
+
+    /**
+     * Computes approval-time distribution buckets using native SQL.
+     * Uses (reviewed_at - created_at) for reviewed claims.
+     */
+    private List&lt;AnalyticsDTO.ApprovalTimeBucket&gt; computeApprovalTimeBuckets() {
+<span class="fc" id="L251">        long lt24h = 0, d1to3 = 0, d3to7 = 0, gt7d = 0;</span>
+        try {
+            @SuppressWarnings(&quot;unchecked&quot;)
+<span class="fc" id="L254">            List&lt;Object[]&gt; rows = entityManager.createNativeQuery(</span>
+                    &quot;SELECT &quot; +
+                            &quot;  COUNT(*) FILTER (WHERE hours &lt; 24), &quot; +
+                            &quot;  COUNT(*) FILTER (WHERE hours &gt;= 24 AND hours &lt; 72), &quot; +
+                            &quot;  COUNT(*) FILTER (WHERE hours &gt;= 72 AND hours &lt; 168), &quot; +
+                            &quot;  COUNT(*) FILTER (WHERE hours &gt;= 168) &quot; +
+                            &quot;FROM (&quot; +
+                            &quot;  SELECT EXTRACT(EPOCH FROM (reviewed_at - created_at)) / 3600.0 AS hours &quot; +
+                            &quot;  FROM expense_claims &quot; +
+                            &quot;  WHERE status IN ('APPROVED', 'REJECTED') AND reviewed_at IS NOT NULL&quot; +
+                            &quot;) sub&quot;
+<span class="fc" id="L265">            ).getResultList();</span>
+<span class="fc bfc" id="L266" title="All 4 branches covered.">            if (!rows.isEmpty() &amp;&amp; rows.get(0) != null) {</span>
+<span class="fc" id="L267">                Object[] bucketRow = rows.get(0);</span>
+<span class="fc" id="L268">                lt24h = toLong(bucketRow[0]);</span>
+<span class="fc" id="L269">                d1to3 = toLong(bucketRow[1]);</span>
+<span class="fc" id="L270">                d3to7 = toLong(bucketRow[2]);</span>
+<span class="fc" id="L271">                gt7d  = toLong(bucketRow[3]);</span>
+            }
+<span class="fc" id="L273">        } catch (Exception e) {</span>
+<span class="fc" id="L274">            log.warn(&quot;Failed to compute approval time distribution&quot;, e);</span>
+<span class="fc" id="L275">        }</span>
+
+<span class="fc" id="L277">        long total = lt24h + d1to3 + d3to7 + gt7d;</span>
+<span class="fc" id="L278">        return List.of(</span>
+<span class="fc" id="L279">                AnalyticsDTO.ApprovalTimeBucket.builder()</span>
+<span class="fc" id="L280">                        .label(&quot;&lt; 24h&quot;).count(lt24h)</span>
+<span class="fc bfc" id="L281" title="All 2 branches covered.">                        .percent(total &gt; 0 ? (lt24h * 100.0) / total : 0).build(),</span>
+<span class="fc" id="L282">                AnalyticsDTO.ApprovalTimeBucket.builder()</span>
+<span class="fc" id="L283">                        .label(&quot;1-3 days&quot;).count(d1to3)</span>
+<span class="fc bfc" id="L284" title="All 2 branches covered.">                        .percent(total &gt; 0 ? (d1to3 * 100.0) / total : 0).build(),</span>
+<span class="fc" id="L285">                AnalyticsDTO.ApprovalTimeBucket.builder()</span>
+<span class="fc" id="L286">                        .label(&quot;3-7 days&quot;).count(d3to7)</span>
+<span class="fc bfc" id="L287" title="All 2 branches covered.">                        .percent(total &gt; 0 ? (d3to7 * 100.0) / total : 0).build(),</span>
+<span class="fc" id="L288">                AnalyticsDTO.ApprovalTimeBucket.builder()</span>
+<span class="fc" id="L289">                        .label(&quot;&gt; 7 days&quot;).count(gt7d)</span>
+<span class="fc bfc" id="L290" title="All 2 branches covered.">                        .percent(total &gt; 0 ? (gt7d * 100.0) / total : 0).build()</span>
+        );
+    }
+
+    private static Double pctChange(double current, double previous) {
+<span class="pc bpc" id="L295" title="1 of 2 branches missed.">        if (previous == 0) return null;</span>
+<span class="fc" id="L296">        return Math.round(((current - previous) / previous) * 10000.0) / 100.0;</span>
+    }
+
+    private static double toDouble(Object obj) {
+<span class="pc bpc" id="L300" title="1 of 2 branches missed.">        return obj instanceof Number n ? n.doubleValue() : 0.0;</span>
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @Cacheable(value = &quot;reportTrends&quot;, key = &quot;#months&quot;)
+    public List&lt;TrendDataPointDTO&gt; getMonthlyTrends(int months) {
+<span class="fc" id="L307">        log.info(&quot;Generating monthly trends — months: {}&quot;, months);</span>
+
+<span class="fc" id="L309">        int clampedMonths = Math.min(Math.max(months, 1), 24);</span>
+<span class="fc" id="L310">        OffsetDateTime since = OffsetDateTime.now().minusMonths(clampedMonths).withDayOfMonth(1)</span>
+<span class="fc" id="L311">                .withHour(0).withMinute(0).withSecond(0).withNano(0);</span>
+
+        @SuppressWarnings(&quot;unchecked&quot;)
+<span class="fc" id="L314">        List&lt;Object[]&gt; rows = entityManager.createQuery(</span>
+                        &quot;SELECT YEAR(c.createdAt), MONTH(c.createdAt), COUNT(c), COALESCE(SUM(c.amount), 0), &quot; +
+                                &quot;SUM(CASE WHEN c.status = 'APPROVED' THEN 1 ELSE 0 END), &quot; +
+                                &quot;SUM(CASE WHEN c.status = 'REJECTED' THEN 1 ELSE 0 END) &quot; +
+                                &quot;FROM ExpenseClaim c WHERE c.createdAt &gt;= :since &quot; +
+                                &quot;GROUP BY YEAR(c.createdAt), MONTH(c.createdAt) &quot; +
+                                &quot;ORDER BY YEAR(c.createdAt), MONTH(c.createdAt)&quot;)
+<span class="fc" id="L321">                .setParameter(&quot;since&quot;, since)</span>
+<span class="fc" id="L322">                .getResultList();</span>
+
+<span class="fc" id="L324">        List&lt;TrendDataPointDTO&gt; result = new ArrayList&lt;&gt;();</span>
+<span class="fc bfc" id="L325" title="All 2 branches covered.">        for (Object[] row : rows) {</span>
+<span class="pc bpc" id="L326" title="1 of 2 branches missed.">            int year = row[0] != null ? ((Number) row[0]).intValue() : 0;</span>
+<span class="pc bpc" id="L327" title="1 of 2 branches missed.">            int month = row[1] != null ? ((Number) row[1]).intValue() : 0;</span>
+<span class="fc" id="L328">            result.add(TrendDataPointDTO.builder()</span>
+<span class="fc" id="L329">                    .period(String.format(&quot;%04d-%02d&quot;, year, month))</span>
+<span class="fc" id="L330">                    .claimCount(toLong(row[2]))</span>
+<span class="fc" id="L331">                    .totalAmount(toBigDecimal(row[3]))</span>
+<span class="fc" id="L332">                    .approvedCount(toLong(row[4]))</span>
+<span class="fc" id="L333">                    .rejectedCount(toLong(row[5]))</span>
+<span class="fc" id="L334">                    .build());</span>
+<span class="fc" id="L335">        }</span>
+<span class="fc" id="L336">        log.info(&quot;Monthly trends generated — {} data points&quot;, result.size());</span>
+<span class="fc" id="L337">        return result;</span>
+    }
+
+    // ── Category Breakdown ──────────────────────────────────────────────
+
+    @Override
+    @Transactional(readOnly = true)
+    @Cacheable(value = &quot;reportCategoryBreakdown&quot;, key = &quot;(#from != null ? #from.toString() : 'all') + '_' + (#to != null ? #to.toString() : 'all')&quot;)
+    public List&lt;CategoryBreakdownDTO&gt; getCategoryBreakdown(LocalDate from, LocalDate to) {
+<span class="fc" id="L346">        log.info(&quot;Generating category breakdown — from: {}, to: {}&quot;, from, to);</span>
+
+<span class="fc" id="L348">        StringBuilder jpql = new StringBuilder(</span>
+                &quot;SELECT CAST(c.expenseType AS java.lang.String), COUNT(c), COALESCE(SUM(c.amount), 0) &quot; +
+                        &quot;FROM ExpenseClaim c WHERE 1=1 &quot;);
+<span class="fc bfc" id="L351" title="All 2 branches covered.">        if (from != null) jpql.append(&quot;AND c.expenseDate &gt;= :from &quot;);</span>
+<span class="fc bfc" id="L352" title="All 2 branches covered.">        if (to != null) jpql.append(&quot;AND c.expenseDate &lt;= :to &quot;);</span>
+<span class="fc" id="L353">        jpql.append(&quot;GROUP BY c.expenseType ORDER BY SUM(c.amount) DESC&quot;);</span>
+
+<span class="fc" id="L355">        var query = entityManager.createQuery(jpql.toString());</span>
+<span class="fc bfc" id="L356" title="All 2 branches covered.">        if (from != null) query.setParameter(&quot;from&quot;, from);</span>
+<span class="fc bfc" id="L357" title="All 2 branches covered.">        if (to != null) query.setParameter(&quot;to&quot;, to);</span>
+
+        @SuppressWarnings(&quot;unchecked&quot;)
+<span class="fc" id="L360">        List&lt;Object[]&gt; rows = query.getResultList();</span>
+
+<span class="fc" id="L362">        List&lt;CategoryBreakdownDTO&gt; result = new ArrayList&lt;&gt;();</span>
+<span class="fc bfc" id="L363" title="All 2 branches covered.">        for (Object[] row : rows) {</span>
+<span class="fc" id="L364">            result.add(CategoryBreakdownDTO.builder()</span>
+<span class="fc" id="L365">                    .category(String.valueOf(row[0]))</span>
+<span class="fc" id="L366">                    .claimCount(toLong(row[1]))</span>
+<span class="fc" id="L367">                    .totalAmount(toBigDecimal(row[2]))</span>
+<span class="fc" id="L368">                    .build());</span>
+<span class="fc" id="L369">        }</span>
+<span class="fc" id="L370">        log.info(&quot;Category breakdown generated — {} categories&quot;, result.size());</span>
+<span class="fc" id="L371">        return result;</span>
+    }
+
+    // ── Top Claimants ───────────────────────────────────────────────────
+
+    @Override
+    @Transactional(readOnly = true)
+    @Cacheable(value = &quot;reportTopClaimants&quot;, key = &quot;#limit + '_' + (#from != null ? #from.toString() : 'all') + '_' + (#to != null ? #to.toString() : 'all')&quot;)
+    public List&lt;TopClaimantDTO&gt; getTopClaimants(int limit, LocalDate from, LocalDate to) {
+<span class="fc" id="L380">        log.info(&quot;Generating top claimants — limit: {}, from: {}, to: {}&quot;, limit, from, to);</span>
+
+<span class="fc" id="L382">        int clampedLimit = Math.min(Math.max(limit, 1), 50);</span>
+
+<span class="fc" id="L384">        StringBuilder jpql = new StringBuilder(</span>
+                &quot;SELECT c.user.id, c.user.name, c.user.email, COUNT(c), COALESCE(SUM(c.amount), 0) &quot; +
+                        &quot;FROM ExpenseClaim c WHERE 1=1 &quot;);
+<span class="fc bfc" id="L387" title="All 2 branches covered.">        if (from != null) jpql.append(&quot;AND c.expenseDate &gt;= :from &quot;);</span>
+<span class="fc bfc" id="L388" title="All 2 branches covered.">        if (to != null) jpql.append(&quot;AND c.expenseDate &lt;= :to &quot;);</span>
+<span class="fc" id="L389">        jpql.append(&quot;GROUP BY c.user.id, c.user.name, c.user.email ORDER BY SUM(c.amount) DESC&quot;);</span>
+
+<span class="fc" id="L391">        var query = entityManager.createQuery(jpql.toString());</span>
+<span class="fc bfc" id="L392" title="All 2 branches covered.">        if (from != null) query.setParameter(&quot;from&quot;, from);</span>
+<span class="fc bfc" id="L393" title="All 2 branches covered.">        if (to != null) query.setParameter(&quot;to&quot;, to);</span>
+<span class="fc" id="L394">        query.setMaxResults(clampedLimit);</span>
+
+        @SuppressWarnings(&quot;unchecked&quot;)
+<span class="fc" id="L397">        List&lt;Object[]&gt; rows = query.getResultList();</span>
+
+<span class="fc" id="L399">        List&lt;TopClaimantDTO&gt; result = new ArrayList&lt;&gt;();</span>
+<span class="fc bfc" id="L400" title="All 2 branches covered.">        for (Object[] row : rows) {</span>
+<span class="fc" id="L401">            result.add(TopClaimantDTO.builder()</span>
+<span class="pc bpc" id="L402" title="1 of 2 branches missed.">                    .userId(row[0] != null ? (UUID) row[0] : null)</span>
+<span class="pc bpc" id="L403" title="1 of 2 branches missed.">                    .name(row[1] != null ? (String) row[1] : &quot;Unknown&quot;)</span>
+<span class="pc bpc" id="L404" title="1 of 2 branches missed.">                    .email(row[2] != null ? (String) row[2] : &quot;&quot;)</span>
+<span class="fc" id="L405">                    .claimCount(toLong(row[3]))</span>
+<span class="fc" id="L406">                    .totalAmount(toBigDecimal(row[4]))</span>
+<span class="fc" id="L407">                    .build());</span>
+<span class="fc" id="L408">        }</span>
+<span class="fc" id="L409">        log.info(&quot;Top claimants generated — {} results&quot;, result.size());</span>
+<span class="fc" id="L410">        return result;</span>
+    }
+
+    // ── CSV Export (streaming) ──────────────────────────────────────────
+
+    @Override
+    @Transactional(readOnly = true)
+    public void streamClaimsCsv(String status, LocalDate from, LocalDate to, OutputStream out) {
+<span class="fc" id="L418">        log.info(&quot;Streaming CSV export — status: {}, from: {}, to: {}&quot;, status, from, to);</span>
+
+<span class="fc" id="L420">        ClaimStatus parsedStatus = parseStatus(status);</span>
+
+<span class="fc" id="L422">        StringBuilder jpql = new StringBuilder(</span>
+                &quot;SELECT c FROM ExpenseClaim c LEFT JOIN FETCH c.user LEFT JOIN FETCH c.reviewedBy WHERE 1=1 &quot;);
+<span class="fc bfc" id="L424" title="All 2 branches covered.">        if (parsedStatus != null) {</span>
+<span class="fc" id="L425">            jpql.append(&quot;AND c.status = :status &quot;);</span>
+        }
+<span class="fc bfc" id="L427" title="All 2 branches covered.">        if (from != null) jpql.append(&quot;AND c.expenseDate &gt;= :from &quot;);</span>
+<span class="fc bfc" id="L428" title="All 2 branches covered.">        if (to != null) jpql.append(&quot;AND c.expenseDate &lt;= :to &quot;);</span>
+<span class="fc" id="L429">        jpql.append(&quot;ORDER BY c.createdAt DESC&quot;);</span>
+
+<span class="fc" id="L431">        TypedQuery&lt;ExpenseClaim&gt; query = entityManager.createQuery(jpql.toString(), ExpenseClaim.class);</span>
+<span class="fc bfc" id="L432" title="All 2 branches covered.">        if (parsedStatus != null) {</span>
+<span class="fc" id="L433">            query.setParameter(&quot;status&quot;, parsedStatus);</span>
+        }
+<span class="fc bfc" id="L435" title="All 2 branches covered.">        if (from != null) query.setParameter(&quot;from&quot;, from);</span>
+<span class="fc bfc" id="L436" title="All 2 branches covered.">        if (to != null) query.setParameter(&quot;to&quot;, to);</span>
+
+<span class="fc" id="L438">        List&lt;ExpenseClaim&gt; claims = query.getResultList();</span>
+
+<span class="fc" id="L440">        PrintWriter writer = new PrintWriter(new OutputStreamWriter(out, StandardCharsets.UTF_8));</span>
+
+        // Header
+<span class="fc" id="L443">        writer.println(&quot;Claim ID,Employee Name,Employee Email,Title,Category,Amount,Expense Date,Status,Submitted At,Reviewed By,Reviewed At,Admin Comment&quot;);</span>
+
+<span class="fc" id="L445">        DateTimeFormatter dateFmt = DateTimeFormatter.ofPattern(&quot;yyyy-MM-dd&quot;);</span>
+<span class="fc" id="L446">        DateTimeFormatter dateTimeFmt = DateTimeFormatter.ofPattern(&quot;yyyy-MM-dd HH:mm:ss&quot;);</span>
+
+<span class="fc bfc" id="L448" title="All 2 branches covered.">        for (ExpenseClaim c : claims) {</span>
+<span class="fc" id="L449">            writer.print(csvEscape(c.getId().toString()));</span>
+<span class="fc" id="L450">            writer.print(',');</span>
+<span class="fc bfc" id="L451" title="All 2 branches covered.">            writer.print(csvEscape(c.getUser() != null ? c.getUser().getName() : &quot;&quot;));</span>
+<span class="fc" id="L452">            writer.print(',');</span>
+<span class="fc bfc" id="L453" title="All 2 branches covered.">            writer.print(csvEscape(c.getUser() != null ? c.getUser().getEmail() : &quot;&quot;));</span>
+<span class="fc" id="L454">            writer.print(',');</span>
+<span class="fc" id="L455">            writer.print(csvEscape(c.getTitle()));</span>
+<span class="fc" id="L456">            writer.print(',');</span>
+<span class="fc bfc" id="L457" title="All 2 branches covered.">            writer.print(csvEscape(c.getExpenseType() != null ? c.getExpenseType().name() : &quot;&quot;));</span>
+<span class="fc" id="L458">            writer.print(',');</span>
+<span class="fc bfc" id="L459" title="All 2 branches covered.">            writer.print(c.getAmount() != null ? c.getAmount().toPlainString() : &quot;0&quot;);</span>
+<span class="fc" id="L460">            writer.print(',');</span>
+<span class="fc bfc" id="L461" title="All 2 branches covered.">            writer.print(c.getExpenseDate() != null ? c.getExpenseDate().format(dateFmt) : &quot;&quot;);</span>
+<span class="fc" id="L462">            writer.print(',');</span>
+<span class="fc bfc" id="L463" title="All 2 branches covered.">            writer.print(csvEscape(c.getStatus() != null ? c.getStatus().name() : &quot;&quot;));</span>
+<span class="fc" id="L464">            writer.print(',');</span>
+<span class="fc bfc" id="L465" title="All 2 branches covered.">            writer.print(c.getCreatedAt() != null ? c.getCreatedAt().format(dateTimeFmt) : &quot;&quot;);</span>
+<span class="fc" id="L466">            writer.print(',');</span>
+<span class="fc bfc" id="L467" title="All 2 branches covered.">            writer.print(csvEscape(c.getReviewedBy() != null ? c.getReviewedBy().getName() : &quot;&quot;));</span>
+<span class="fc" id="L468">            writer.print(',');</span>
+<span class="fc bfc" id="L469" title="All 2 branches covered.">            writer.print(c.getReviewedAt() != null ? c.getReviewedAt().format(dateTimeFmt) : &quot;&quot;);</span>
+<span class="fc" id="L470">            writer.print(',');</span>
+<span class="fc bfc" id="L471" title="All 2 branches covered.">            writer.println(csvEscape(c.getAdminComment() != null ? c.getAdminComment() : &quot;&quot;));</span>
+<span class="fc" id="L472">        }</span>
+
+<span class="fc" id="L474">        writer.flush();</span>
+<span class="fc" id="L475">        log.info(&quot;CSV export streamed — {} claims written&quot;, claims.size());</span>
+<span class="fc" id="L476">    }</span>
+
+        @Override
+        @Transactional(readOnly = true)
+        public void emailClaimsCsvReport(String email, String status, LocalDate from, LocalDate to) {
+<span class="fc" id="L481">                log.info(&quot;Emailing CSV report — to: {}, status: {}, from: {}, to: {}&quot;, email, status, from, to);</span>
+
+<span class="fc" id="L483">                ByteArrayOutputStream out = new ByteArrayOutputStream();</span>
+<span class="fc" id="L484">                streamClaimsCsv(status, from, to, out);</span>
+
+<span class="fc" id="L486">                String datePart = LocalDate.now(ZoneOffset.UTC).format(DateTimeFormatter.BASIC_ISO_DATE);</span>
+<span class="fc" id="L487">                String fileName = &quot;claims-report-&quot; + datePart + &quot;.csv&quot;;</span>
+<span class="fc" id="L488">                String subject = &quot;Expense Claims Report — &quot; + datePart;</span>
+
+<span class="fc" id="L490">                String htmlBody = &quot;&quot;&quot;</span>
+                                &lt;html&gt;
+                                    &lt;body style=\&quot;font-family:Segoe UI,Arial,sans-serif;color:#1f2937;\&quot;&gt;
+                                        &lt;p&gt;Hello,&lt;/p&gt;
+                                        &lt;p&gt;Your requested expense claims report is attached as a CSV file.&lt;/p&gt;
+                                        &lt;p style=\&quot;margin-top:16px;color:#6b7280;font-size:12px;\&quot;&gt;Generated by Employee Expense Reimbursement System&lt;/p&gt;
+                                    &lt;/body&gt;
+                                &lt;/html&gt;
+                                &quot;&quot;&quot;;
+
+<span class="fc" id="L500">                emailService.sendHtmlEmailWithAttachment(</span>
+                                email,
+                                subject,
+                                htmlBody,
+                                fileName,
+<span class="fc" id="L505">                                out.toByteArray(),</span>
+                                &quot;text/csv&quot;);
+
+<span class="fc" id="L508">                log.info(&quot;CSV report email dispatched — to: {}, file: {}&quot;, email, fileName);</span>
+<span class="fc" id="L509">        }</span>
+
+        /**
+         * Returns the authenticated employee's claims as a CSV report emailed to them.
+         */
+        @Override
+        @Transactional(readOnly = true)
+        @SuppressWarnings(&quot;null&quot;)
+        public void emailEmployeeClaimsCsvReport(UUID userId, String email, ExpenseClaimSearchCriteria criteria) {
+<span class="fc" id="L518">                log.info(&quot;Emailing employee CSV report — userId: {}, criteria: {}&quot;, userId, criteria);</span>
+
+                // Fetch user to get email and name
+<span class="fc" id="L521">                User user = userRepository.findById(userId)</span>
+<span class="fc" id="L522">                        .orElseThrow(() -&gt; new ResourceNotFoundException(&quot;User&quot;, userId));</span>
+
+                // Use the authenticated user's email from the database
+<span class="fc" id="L525">                String recipientEmail = user.getEmail();</span>
+
+<span class="fc" id="L527">                ByteArrayOutputStream out = new ByteArrayOutputStream();</span>
+<span class="fc" id="L528">                streamEmployeeClaimsCsv(userId, criteria, out);</span>
+
+<span class="fc" id="L530">                String datePart = LocalDate.now(ZoneOffset.UTC).format(DateTimeFormatter.BASIC_ISO_DATE);</span>
+<span class="fc" id="L531">                String fileName = &quot;my-expense-claims-&quot; + datePart + &quot;.csv&quot;;</span>
+<span class="fc" id="L532">                String subject = &quot;Your Expense Claims Report — &quot; + datePart;</span>
+
+<span class="fc" id="L534">                String htmlBody = String.format(&quot;&quot;&quot;</span>
+                                &lt;html&gt;
+                                    &lt;body style=\&quot;font-family:Segoe UI,Arial,sans-serif;color:#1f2937;\&quot;&gt;
+                                        &lt;p&gt;Hello %s,&lt;/p&gt;
+                                        &lt;p&gt;Your requested expense claims report is attached as a CSV file.&lt;/p&gt;
+                                        &lt;p&gt;This report contains all your expense claims based on your selected filters.&lt;/p&gt;
+                                        &lt;p style=\&quot;margin-top:16px;color:#6b7280;font-size:12px;\&quot;&gt;
+                                            Generated by Employee Expense Reimbursement System&lt;br/&gt;
+                                            If you did not request this report, please contact your administrator.
+                                        &lt;/p&gt;
+                                    &lt;/body&gt;
+                                &lt;/html&gt;
+<span class="fc" id="L546">                                &quot;&quot;&quot;, user.getName());</span>
+
+<span class="fc" id="L548">                emailService.sendHtmlEmailWithAttachment(</span>
+                                recipientEmail,
+                                subject,
+                                htmlBody,
+                                fileName,
+<span class="fc" id="L553">                                out.toByteArray(),</span>
+                                &quot;text/csv&quot;);
+
+<span class="fc" id="L556">                log.info(&quot;Employee CSV report email dispatched — userId: {}, to: {}, file: {}&quot;, userId, recipientEmail, fileName);</span>
+<span class="fc" id="L557">        }</span>
+
+        /**
+         * Streams employee's claims as CSV to the output stream.
+         * Only includes claims belonging to the specified user.
+         * Applies filters from search criteria using repository specifications.
+         */
+        private void streamEmployeeClaimsCsv(UUID userId, ExpenseClaimSearchCriteria criteria, OutputStream out) {
+                // Build specification using repository layer instead of manual JPQL
+                ExpenseClaimSearchCriteria safeCriteria = 
+<span class="fc bfc" id="L567" title="All 2 branches covered.">                    criteria != null ? criteria : ExpenseClaimSearchCriteria.builder().build();</span>
+
+<span class="fc" id="L569">                Specification&lt;ExpenseClaim&gt; spec = Specification.where(</span>
+<span class="fc" id="L570">                        ExpenseClaimSpecifications.fetchRelations())</span>
+<span class="fc" id="L571">                        .and(ExpenseClaimSpecifications.belongsToUser(userId));</span>
+
+<span class="fc" id="L573">                spec = addIfNotNull(spec, ExpenseClaimSpecifications.search(safeCriteria.getSearch()));</span>
+<span class="fc" id="L574">                spec = addIfNotNull(spec, ExpenseClaimSpecifications.status(safeCriteria.getStatus()));</span>
+<span class="fc" id="L575">                spec = addIfNotNull(spec, ExpenseClaimSpecifications.expenseType(safeCriteria.getExpenseType()));</span>
+<span class="fc" id="L576">                spec = addIfNotNull(spec, ExpenseClaimSpecifications.amountRange(</span>
+<span class="fc" id="L577">                        safeCriteria.getMinAmount(), safeCriteria.getMaxAmount()));</span>
+<span class="fc" id="L578">                spec = addIfNotNull(spec, ExpenseClaimSpecifications.expenseDateRange(</span>
+<span class="fc" id="L579">                        safeCriteria.getStartDate(), safeCriteria.getEndDate()));</span>
+
+                // Fetch claims using repository specification executor with sorting
+<span class="fc" id="L582">                Sort sort = Sort.by(Sort.Direction.DESC, &quot;createdAt&quot;);</span>
+<span class="fc" id="L583">                List&lt;ExpenseClaim&gt; claims = claimRepository.findAll(spec, sort);</span>
+
+<span class="fc" id="L585">                PrintWriter writer = new PrintWriter(new OutputStreamWriter(out, StandardCharsets.UTF_8));</span>
+
+                // Header
+<span class="fc" id="L588">                writer.println(&quot;S.No,Title,Description,Category,Amount,Expense Date,Status,Submitted At,Reviewed By,Reviewed At,Admin Comment&quot;);</span>
+
+<span class="fc" id="L590">                DateTimeFormatter dateFmt = DateTimeFormatter.ofPattern(&quot;yyyy-MM-dd&quot;);</span>
+<span class="fc" id="L591">                DateTimeFormatter dateTimeFmt = DateTimeFormatter.ofPattern(&quot;yyyy-MM-dd HH:mm:ss&quot;);</span>
+
+<span class="fc" id="L593">                int serialNumber = 1;</span>
+<span class="fc bfc" id="L594" title="All 2 branches covered.">                for (ExpenseClaim c : claims) {</span>
+<span class="fc" id="L595">                        writer.print(serialNumber++);</span>
+<span class="fc" id="L596">                        writer.print(',');</span>
+<span class="fc" id="L597">                        writer.print(csvEscape(c.getTitle()));</span>
+<span class="fc" id="L598">                        writer.print(',');</span>
+<span class="fc bfc" id="L599" title="All 2 branches covered.">                        writer.print(csvEscape(c.getDescription() != null ? c.getDescription() : &quot;&quot;));</span>
+<span class="fc" id="L600">                        writer.print(',');</span>
+<span class="pc bpc" id="L601" title="1 of 2 branches missed.">                        writer.print(csvEscape(c.getExpenseType() != null ? c.getExpenseType().name() : &quot;&quot;));</span>
+<span class="fc" id="L602">                        writer.print(',');</span>
+<span class="pc bpc" id="L603" title="1 of 2 branches missed.">                        writer.print(c.getAmount() != null ? c.getAmount().toPlainString() : &quot;0&quot;);</span>
+<span class="fc" id="L604">                        writer.print(',');</span>
+<span class="pc bpc" id="L605" title="1 of 2 branches missed.">                        writer.print(c.getExpenseDate() != null ? c.getExpenseDate().format(dateFmt) : &quot;&quot;);</span>
+<span class="fc" id="L606">                        writer.print(',');</span>
+<span class="pc bpc" id="L607" title="1 of 2 branches missed.">                        writer.print(csvEscape(c.getStatus() != null ? c.getStatus().name() : &quot;&quot;));</span>
+<span class="fc" id="L608">                        writer.print(',');</span>
+<span class="pc bpc" id="L609" title="1 of 2 branches missed.">                        writer.print(c.getCreatedAt() != null ? c.getCreatedAt().format(dateTimeFmt) : &quot;&quot;);</span>
+<span class="fc" id="L610">                        writer.print(',');</span>
+<span class="fc bfc" id="L611" title="All 2 branches covered.">                        writer.print(csvEscape(c.getReviewedBy() != null ? c.getReviewedBy().getName() : &quot;&quot;));</span>
+<span class="fc" id="L612">                        writer.print(',');</span>
+<span class="fc bfc" id="L613" title="All 2 branches covered.">                        writer.print(c.getReviewedAt() != null ? c.getReviewedAt().format(dateTimeFmt) : &quot;&quot;);</span>
+<span class="fc" id="L614">                        writer.print(',');</span>
+<span class="fc bfc" id="L615" title="All 2 branches covered.">                        writer.println(csvEscape(c.getAdminComment() != null ? c.getAdminComment() : &quot;&quot;));</span>
+<span class="fc" id="L616">                }</span>
+
+<span class="fc" id="L618">                writer.flush();</span>
+<span class="fc" id="L619">        }</span>
+
+    // ── Private helpers ─────────────────────────────────────────────────
+
+    private BigDecimal sumAmountByStatus(ClaimStatus status) {
+<span class="fc" id="L624">        Object result = entityManager.createQuery(</span>
+                        &quot;SELECT COALESCE(SUM(c.amount), 0) FROM ExpenseClaim c WHERE c.status = :status&quot;)
+<span class="fc" id="L626">                .setParameter(&quot;status&quot;, status)</span>
+<span class="fc" id="L627">                .getSingleResult();</span>
+<span class="fc" id="L628">        return toBigDecimal(result);</span>
+    }
+
+    private double getAvgApprovalTimeHours() {
+        try {
+<span class="fc" id="L633">            Object result = entityManager.createNativeQuery(</span>
+                            &quot;SELECT AVG(EXTRACT(EPOCH FROM (reviewed_at - created_at)) / 3600.0) &quot; +
+                                    &quot;FROM expense_claims WHERE status IN ('APPROVED','REJECTED') AND reviewed_at IS NOT NULL&quot;)
+<span class="fc" id="L636">                    .getSingleResult();</span>
+<span class="fc bfc" id="L637" title="All 2 branches covered.">            return result != null ? ((Number) result).doubleValue() : 0.0;</span>
+<span class="fc" id="L638">        } catch (Exception e) {</span>
+<span class="fc" id="L639">            log.warn(&quot;Failed to compute avg approval time&quot;, e);</span>
+<span class="fc" id="L640">            return 0.0;</span>
+        }
+    }
+
+    private static long toLong(Object obj) {
+<span class="pc bpc" id="L645" title="1 of 2 branches missed.">        return obj instanceof Number n ? n.longValue() : 0L;</span>
+    }
+
+    private static BigDecimal toBigDecimal(Object obj) {
+<span class="pc bpc" id="L649" title="1 of 2 branches missed.">        if (obj instanceof BigDecimal bd) return bd;</span>
+<span class="nc bnc" id="L650" title="All 2 branches missed.">        if (obj instanceof Number n) return BigDecimal.valueOf(n.doubleValue());</span>
+<span class="nc" id="L651">        return BigDecimal.ZERO;</span>
+    }
+
+    private static String csvEscape(String value) {
+<span class="pc bpc" id="L655" title="1 of 2 branches missed.">        if (value == null) return &quot;&quot;;</span>
+<span class="pc bpc" id="L656" title="1 of 6 branches missed.">        if (value.contains(&quot;,&quot;) || value.contains(&quot;\&quot;&quot;) || value.contains(&quot;\n&quot;)) {</span>
+<span class="fc" id="L657">            return &quot;\&quot;&quot; + value.replace(&quot;\&quot;&quot;, &quot;\&quot;\&quot;&quot;) + &quot;\&quot;&quot;;</span>
+        }
+<span class="fc" id="L659">        return value;</span>
+    }
+
+    private static ClaimStatus parseStatus(String status) {
+<span class="fc bfc" id="L663" title="All 4 branches covered.">        if (status == null || status.isBlank()) {</span>
+<span class="fc" id="L664">            return null;</span>
+        }
+        try {
+<span class="fc" id="L667">            return ClaimStatus.valueOf(status.trim().toUpperCase());</span>
+<span class="fc" id="L668">        } catch (IllegalArgumentException ex) {</span>
+<span class="fc" id="L669">            throw new IllegalArgumentException(&quot;Invalid status filter: &quot; + status);</span>
+        }
+    }
+
+    /**
+     * Helper to combine specifications conditionally, adding {@code other} to {@code base}
+     * if {@code other} is not null.
+     */
+    private Specification&lt;ExpenseClaim&gt; addIfNotNull(Specification&lt;ExpenseClaim&gt; base,
+                                                     Specification&lt;ExpenseClaim&gt; other) {
+<span class="fc bfc" id="L679" title="All 2 branches covered.">        return other == null ? base : base.and(other);</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.11.202310140853</span></div></body></html>

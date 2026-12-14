@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>AppProperties.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">Employee Expense Reimbursement System</a> &gt; <a href="index.source.html" class="el_package">in.dicepay.reimbursement.config</a> &gt; <span class="el_source">AppProperties.java</span></div><h1>AppProperties.java</h1><pre class="source lang-java linenums">package in.dicepay.reimbursement.config;
+
+import lombok.Getter;
+import lombok.Setter;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+
+import java.math.BigDecimal;
+
+/**
+ * Configuration properties for application-level settings.
+ *
+ * &lt;p&gt;Bound to the {@code app.*} namespace in {@code application.properties}
+ * (excluding {@code app.jwt.*} which has its own class).&lt;/p&gt;
+ */
+@Getter
+@Setter
+@ConfigurationProperties(prefix = &quot;app&quot;)
+<span class="fc" id="L18">public class AppProperties {</span>
+
+    /** OTP email configuration. */
+<span class="fc" id="L21">    private final Otp otp = new Otp();</span>
+
+    /** Receipt storage configuration. */
+<span class="fc" id="L24">    private final Receipt receipt = new Receipt();</span>
+
+    /** Expense policy configuration. */
+<span class="fc" id="L27">    private final Policy policy = new Policy();</span>
+
+    @Getter
+    @Setter
+<span class="fc" id="L31">    public static class Otp {</span>
+        /** Whether OTP email sending is enabled. */
+<span class="fc" id="L33">        private boolean enabled = true;</span>
+
+        /** Display name of the OTP email sender. */
+<span class="fc" id="L36">        private String senderName = &quot;Employee Expense System&quot;;</span>
+
+        /** Email address used as the &quot;from&quot; address for outgoing mail. */
+<span class="fc" id="L39">        private String senderEmail = &quot;&quot;;</span>
+    }
+
+    @Getter
+    @Setter
+<span class="fc" id="L44">    public static class Receipt {</span>
+        /** Directory for storing receipt files. */
+<span class="fc" id="L46">        private String storageDir = &quot;receipts&quot;;</span>
+    }
+
+    @Getter
+    @Setter
+<span class="fc" id="L51">    public static class Policy {</span>
+        /**
+         * Maximum total approved claim amount allowed per employee per calendar month.
+         * If an employee's approved claims for the current month already meet or exceed
+         * this limit, new claim submissions will be rejected.
+         */
+<span class="fc" id="L57">        private BigDecimal monthlyClaimLimit = new BigDecimal(&quot;50000&quot;);</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.11.202310140853</span></div></body></html>

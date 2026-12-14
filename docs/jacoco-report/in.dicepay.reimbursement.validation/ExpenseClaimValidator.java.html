@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>ExpenseClaimValidator.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">Employee Expense Reimbursement System</a> &gt; <a href="index.source.html" class="el_package">in.dicepay.reimbursement.validation</a> &gt; <span class="el_source">ExpenseClaimValidator.java</span></div><h1>ExpenseClaimValidator.java</h1><pre class="source lang-java linenums">package in.dicepay.reimbursement.validation;
+
+import in.dicepay.reimbursement.enums.ClaimStatus;
+import in.dicepay.reimbursement.model.ExpenseClaim;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.math.BigDecimal;
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * Business-rule validator for {@link ExpenseClaim} entities.
+ *
+ * &lt;p&gt;Mirrors the database-level CHECK constraints so that violations
+ * are caught &lt;em&gt;before&lt;/em&gt; hitting the database, producing clearer
+ * error messages for API consumers.&lt;/p&gt;
+ *
+ * &lt;ul&gt;
+ *   &lt;li&gt;{@code amount &gt; 0}&lt;/li&gt;
+ *   &lt;li&gt;PENDING → {@code reviewed_by} IS NULL AND {@code reviewed_at} IS NULL&lt;/li&gt;
+ *   &lt;li&gt;APPROVED / REJECTED / REQUEST_FOR_REOPENING → {@code reviewed_by} IS NOT NULL AND {@code reviewed_at} IS NOT NULL&lt;/li&gt;
+ * &lt;/ul&gt;
+ */
+public final class ExpenseClaimValidator {
+
+<span class="fc" id="L29">    private static final Logger log = LoggerFactory.getLogger(ExpenseClaimValidator.class);</span>
+
+    private ExpenseClaimValidator() {
+        // Utility class — no instantiation
+    }
+
+    
+    /**
+     * Validates an expense claim entity against business rules.
+     *
+     * @param claim the claim to validate
+     * @return list of validation error messages (empty if valid)
+     */
+    public static List&lt;String&gt; validate(ExpenseClaim claim) {
+<span class="fc" id="L43">        log.debug(&quot;Validating ExpenseClaim — claimId: {}, status: {}&quot;, claim.getId(), claim.getStatus());</span>
+<span class="fc" id="L44">        List&lt;String&gt; errors = new ArrayList&lt;&gt;();</span>
+
+        // Amount must be positive
+<span class="fc bfc" id="L47" title="All 4 branches covered.">        if (claim.getAmount() == null || claim.getAmount().compareTo(BigDecimal.ZERO) &lt;= 0) {</span>
+<span class="fc" id="L48">            errors.add(&quot;Amount must be greater than zero&quot;);</span>
+        }
+
+        // Status-review consistency
+<span class="fc" id="L52">        ClaimStatus status = claim.getStatus();</span>
+<span class="fc bfc" id="L53" title="All 2 branches covered.">        UUID reviewedBy = claim.getReviewedBy() != null ? claim.getReviewedBy().getId() : null;</span>
+<span class="fc" id="L54">        OffsetDateTime reviewedAt = claim.getReviewedAt();</span>
+
+<span class="fc bfc" id="L56" title="All 2 branches covered.">        if (status == ClaimStatus.PENDING) {</span>
+<span class="fc bfc" id="L57" title="All 2 branches covered.">            if (reviewedBy != null) {</span>
+<span class="fc" id="L58">                errors.add(&quot;A PENDING claim must not have a reviewer assigned&quot;);</span>
+            }
+<span class="fc bfc" id="L60" title="All 2 branches covered.">            if (reviewedAt != null) {</span>
+<span class="fc" id="L61">                errors.add(&quot;A PENDING claim must not have a reviewed-at timestamp&quot;);</span>
+            }
+<span class="pc bpc" id="L63" title="1 of 6 branches missed.">        } else if (status == ClaimStatus.APPROVED || status == ClaimStatus.REJECTED</span>
+                || status == ClaimStatus.REQUEST_FOR_REOPENING) {
+<span class="fc bfc" id="L65" title="All 2 branches covered.">            if (reviewedBy == null) {</span>
+<span class="fc" id="L66">                errors.add(&quot;A &quot; + status + &quot; claim must have a reviewer assigned&quot;);</span>
+            }
+<span class="fc bfc" id="L68" title="All 2 branches covered.">            if (reviewedAt == null) {</span>
+<span class="fc" id="L69">                errors.add(&quot;A &quot; + status + &quot; claim must have a reviewed-at timestamp&quot;);</span>
+            }
+        }
+
+<span class="fc bfc" id="L73" title="All 2 branches covered.">        if (!errors.isEmpty()) {</span>
+<span class="fc" id="L74">            log.warn(&quot;ExpenseClaim validation failed — claimId: {}, errors: {}&quot;, claim.getId(), errors);</span>
+        }
+
+<span class="fc" id="L77">        return errors;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.11.202310140853</span></div></body></html>

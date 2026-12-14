@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>MediaTypeUtils.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">Employee Expense Reimbursement System</a> &gt; <a href="index.source.html" class="el_package">in.dicepay.reimbursement.util</a> &gt; <span class="el_source">MediaTypeUtils.java</span></div><h1>MediaTypeUtils.java</h1><pre class="source lang-java linenums">package in.dicepay.reimbursement.util;
+
+import java.util.Map;
+
+import org.springframework.http.MediaType;
+
+/**
+ * Thread-safe utility for resolving MIME types from file extensions.
+ *
+ * &lt;p&gt;Covers the common receipt/attachment formats (JPEG, PNG, GIF, WebP, PDF).
+ * Falls back to {@code application/octet-stream} for unknown extensions.&lt;/p&gt;
+ *
+ * &lt;h3&gt;Usage&lt;/h3&gt;
+ * &lt;pre&gt;{@code
+ *   MediaType type = MediaTypeUtils.resolveMediaType(&quot;invoice.pdf&quot;);
+ *   // → application/pdf
+ * }&lt;/pre&gt;
+ */
+public final class MediaTypeUtils {
+
+    /** Maps common file extensions to MIME types. */
+<span class="fc" id="L22">    private static final Map&lt;String, MediaType&gt; EXTENSION_MEDIA_TYPES = Map.of(</span>
+            &quot;.jpg&quot;, MediaType.IMAGE_JPEG,
+            &quot;.jpeg&quot;, MediaType.IMAGE_JPEG,
+            &quot;.png&quot;, MediaType.IMAGE_PNG,
+            &quot;.gif&quot;, MediaType.IMAGE_GIF,
+<span class="fc" id="L27">            &quot;.webp&quot;, MediaType.parseMediaType(&quot;image/webp&quot;),</span>
+            &quot;.pdf&quot;, MediaType.APPLICATION_PDF
+    );
+
+    private MediaTypeUtils() {
+        // utility class — no instances
+    }
+
+    /**
+     * Determines the {@link MediaType} from the file extension.
+     * Falls back to {@code application/octet-stream} for unknown extensions.
+     *
+     * @param fileName the file name (e.g. {@code &quot;receipt.jpg&quot;})
+     * @return the resolved media type
+     */
+    public static MediaType resolveMediaType(String fileName) {
+<span class="fc" id="L43">        String lower = fileName.toLowerCase();</span>
+<span class="fc" id="L44">        return EXTENSION_MEDIA_TYPES.entrySet().stream()</span>
+<span class="fc" id="L45">                .filter(e -&gt; lower.endsWith(e.getKey()))</span>
+<span class="fc" id="L46">                .map(Map.Entry::getValue)</span>
+<span class="fc" id="L47">                .findFirst()</span>
+<span class="fc" id="L48">                .orElse(MediaType.APPLICATION_OCTET_STREAM);</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.11.202310140853</span></div></body></html>

@@ -1,0 +1,346 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+}
+
+:root {
+  --radius: 0.625rem;
+
+  /* DicePay color theme */
+  --background: #FFFFFF;
+  --foreground: #1E1E1E;
+  --card: #FFFFFF;
+  --card-foreground: #1E1E1E;
+  --popover: #FFFFFF;
+  --popover-foreground: #1E1E1E;
+
+  /* Brand colors */
+  --primary: #7256FF;
+  --primary-foreground: #FFFFFF;
+  --primary-hover: #5F45E6;
+  --primary-active: #4C36CC;
+
+  /* Secondary colors */
+  --secondary: #F7F7F7;
+  --secondary-foreground: #1E1E1E;
+
+  /* Muted colors */
+  --muted: #E3DCEB;
+  --muted-foreground: #777777;
+
+  /* Accent colors */
+  --accent: #F4F1FF;
+  --accent-foreground: #2F1F44;
+
+  /* Status colors */
+  --destructive: #EF4444;
+  --destructive-foreground: #FFFFFF;
+  --success: #22C55E;
+  --success-foreground: #FFFFFF;
+  --warning: #F59E0B;
+  --warning-foreground: #1E1E1E;
+  --info: #3B82F6;
+  --info-foreground: #FFFFFF;
+
+  /* Border colors */
+  --border: #E5E5E5;
+  --input: #E5E5E5;
+  --ring: #7256FF;
+
+  /* Chart colors */
+  --chart-1: #7256FF;
+  --chart-2: #AB95C2;
+  --chart-3: #8F72AE;
+  --chart-4: #5C3F7D;
+  --chart-5: #2F1F44;
+
+  /* Sidebar colors */
+  --sidebar: #FFFFFF;
+  --sidebar-foreground: #1E1E1E;
+  --sidebar-primary: #7256FF;
+  --sidebar-primary-foreground: #FFFFFF;
+  --sidebar-accent: #F4F1FF;
+  --sidebar-accent-foreground: #2F1F44;
+  --sidebar-border: #E5E5E5;
+  --sidebar-ring: #7256FF;
+}
+
+.dark {
+  /* Dark mode DicePay theme */
+  --background: #1E1E1E;
+  --foreground: #FFFFFF;
+  --card: #2F1F44;
+  --card-foreground: #FFFFFF;
+  --popover: #2F1F44;
+  --popover-foreground: #FFFFFF;
+
+  --primary: #7256FF;
+  --primary-foreground: #FFFFFF;
+
+  --secondary: #462F61;
+  --secondary-foreground: #FFFFFF;
+
+  --muted: #5C3F7D;
+  --muted-foreground: #AB95C2;
+
+  --accent: #5C3F7D;
+  --accent-foreground: #F4F1FF;
+
+  --border: #5C3F7D;
+  --input: #5C3F7D;
+  --ring: #7256FF;
+
+  --sidebar: #2F1F44;
+  --sidebar-foreground: #FFFFFF;
+  --sidebar-primary: #7256FF;
+  --sidebar-primary-foreground: #FFFFFF;
+  --sidebar-accent: #5C3F7D;
+  --sidebar-accent-foreground: #F4F1FF;
+  --sidebar-border: #5C3F7D;
+  --sidebar-ring: #7256FF;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground;
+    font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+}
+
+@layer utilities {
+  .glass {
+    @apply bg-card/80 backdrop-blur-xl border border-border/50;
+  }
+
+  .glass-strong {
+    @apply bg-card/90 backdrop-blur-2xl border border-border/60;
+  }
+
+  .hover-lift {
+    @apply transition-all duration-300 ease-out hover:-translate-y-0.5 hover:shadow-lg;
+  }
+
+  .status-glow-pending {
+    box-shadow: 0 0 12px -2px color-mix(in oklab, var(--warning) 35%, transparent);
+  }
+
+  .status-glow-approved {
+    box-shadow: 0 0 12px -2px color-mix(in oklab, var(--success) 35%, transparent);
+  }
+
+  .status-glow-rejected {
+    box-shadow: 0 0 12px -2px color-mix(in oklab, var(--destructive) 35%, transparent);
+  }
+
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  @keyframes scale-in {
+    from {
+      opacity: 0;
+      transform: scale(0.96);
+    }
+    to {
+      opacity: 1;
+      transform: scale(1);
+    }
+  }
+
+  @keyframes slide-in-right {
+    from {
+      transform: translateX(100%);
+    }
+    to {
+      transform: translateX(0%);
+    }
+  }
+
+  @keyframes pulse-subtle {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.65;
+    }
+  }
+
+  .animate-fade-in {
+    animation: fade-in 0.4s ease both;
+  }
+
+  .animate-scale-in {
+    animation: scale-in 0.4s ease-out;
+  }
+
+  .animate-slide-in-right {
+    animation: slide-in-right 0.35s ease both;
+  }
+
+  .animate-pulse-subtle {
+    animation: pulse-subtle 1.4s ease-in-out infinite;
+  }
+}
+
+/* 3D card effect */
+.card-3d {
+  transform: perspective(1000px) rotateX(0deg) rotateY(0deg);
+  transition: transform 0.4s ease, box-shadow 0.4s ease;
+}
+
+.card-3d:hover {
+  transform: perspective(1000px) rotateX(2deg) rotateY(-2deg) translateY(-4px);
+  box-shadow: 0 20px 40px -12px color-mix(in oklab, var(--primary) 15%, transparent),
+    0 8px 16px -8px color-mix(in oklab, var(--foreground) 12%, transparent);
+}
+
+/* Glow effect */
+.glow-primary {
+  box-shadow: 0 0 30px -5px color-mix(in oklab, var(--primary) 30%, transparent);
+}
+
+/* Typing animation for product demo */
+.typing-animation {
+  border-right: 2px solid var(--primary);
+  animation: blink-caret 0.75s step-end infinite;
+}
+
+@keyframes blink-caret {
+  from,
+  to {
+    border-color: transparent;
+  }
+  50% {
+    border-color: var(--primary);
+  }
+}
+
+/* Floating animation for hero orbs */
+@keyframes float {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-20px);
+  }
+}
+
+@keyframes float-delayed {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-15px);
+  }
+}
+
+.animate-float {
+  animation: float 6s ease-in-out infinite;
+}
+
+.animate-float-delayed {
+  animation: float-delayed 8s ease-in-out infinite;
+}
+
+/* 3D float animation */
+@keyframes float-3d {
+  0%,
+  100% {
+    transform: perspective(800px) rotateX(2deg) rotateY(-1deg) translateY(0px);
+  }
+  50% {
+    transform: perspective(800px) rotateX(-1deg) rotateY(2deg) translateY(-8px);
+  }
+}
+
+.animate-float-3d {
+  animation: float-3d 8s ease-in-out infinite;
+}
+
+/* Pulse glow */
+@keyframes pulse-glow {
+  0%,
+  100% {
+    box-shadow: 0 0 20px -5px color-mix(in oklab, var(--primary) 20%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 40px -5px color-mix(in oklab, var(--primary) 40%, transparent);
+  }
+}
+
+.animate-pulse-glow {
+  animation: pulse-glow 3s ease-in-out infinite;
+}
+
+/* Smooth scroll */
+html {
+  scroll-behavior: smooth;
+}
+
+/* Gradient text */
+.gradient-text {
+  background: linear-gradient(
+    135deg,
+    var(--primary),
+    color-mix(in oklab, var(--primary) 70%, #a78bfa),
+    color-mix(in oklab, var(--primary) 60%, transparent)
+  );
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}

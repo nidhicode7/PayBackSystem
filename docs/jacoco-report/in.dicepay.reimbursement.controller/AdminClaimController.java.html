@@ -1,0 +1,255 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>AdminClaimController.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">Employee Expense Reimbursement System</a> &gt; <a href="index.source.html" class="el_package">in.dicepay.reimbursement.controller</a> &gt; <span class="el_source">AdminClaimController.java</span></div><h1>AdminClaimController.java</h1><pre class="source lang-java linenums">package in.dicepay.reimbursement.controller;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.UUID;
+
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.http.ResponseEntity;
+import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import in.dicepay.reimbursement.dto.DashboardStatsDTO;
+import in.dicepay.reimbursement.dto.ExpenseClaimResponseDTO;
+import in.dicepay.reimbursement.dto.ExpenseClaimReviewDTO;
+import in.dicepay.reimbursement.dto.WeeklyClaimStatsDTO;
+import in.dicepay.reimbursement.enums.ClaimStatus;
+import in.dicepay.reimbursement.enums.ExpenseCategory;
+import in.dicepay.reimbursement.security.SecurityUtils;
+import in.dicepay.reimbursement.service.ExpenseClaimService;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+
+/**
+ * REST controller for admin-level expense-claim operations.
+ *
+ * &lt;h3&gt;Endpoints&lt;/h3&gt;
+ * &lt;ul&gt;
+ *   &lt;li&gt;{@code GET  /admin/claims}                — List all claims (paginated, filterable by status, searchable)&lt;/li&gt;
+ *   &lt;li&gt;{@code GET  /admin/claims/weekly-stats}    — Weekly claim counts for sparkline chart&lt;/li&gt;
+ *   &lt;li&gt;{@code GET  /admin/claims/{claimId}}       — Get a single claim by ID&lt;/li&gt;
+ *   &lt;li&gt;{@code PUT  /admin/claims/{claimId}}       — Approve/Reject a PENDING claim&lt;/li&gt;
+ * &lt;/ul&gt;
+ *
+ * &lt;ul&gt;
+ *   &lt;li&gt;&lt;b&gt;Thin controller&lt;/b&gt; — no business logic here; delegates entirely to
+ *       {@link ExpenseClaimService}. The controller is only responsible for
+ *       HTTP concerns: extracting parameters, calling the service, and
+ *       returning the appropriate HTTP status.&lt;/li&gt;
+ *   &lt;li&gt;&lt;b&gt;Constructor injection&lt;/b&gt; — final field injected via Lombok
+ *       {@code @RequiredArgsConstructor} for immutability and testability.&lt;/li&gt;
+ *   &lt;li&gt;&lt;b&gt;Validation at the boundary&lt;/b&gt; — {@code @Valid} triggers Bean
+ *       Validation on the request body; {@code @Validated} enables method-level
+ *       constraint validation on path/query params.&lt;/li&gt;
+ * &lt;/ul&gt;
+ *
+ * &lt;h3&gt;Security note&lt;/h3&gt;
+ * &lt;p&gt;The authenticated admin's identity is extracted from the JWT token
+ * by the security filter chain and made available via
+ * {@link SecurityUtils#getAuthenticatedUserId()}. The service layer
+ * independently verifies that the user has the ADMIN role.&lt;/p&gt;
+ */
+<span class="fc" id="L63">@Slf4j</span>
+@Validated
+@RestController
+@RequestMapping(&quot;/admin/claims&quot;)
+@RequiredArgsConstructor
+public class AdminClaimController {
+
+    private static final String DEFAULT_PAGE = &quot;0&quot;;
+    private static final String DEFAULT_SIZE = &quot;20&quot;;
+    private static final int MAX_PAGE_SIZE = 100;
+    private static final String DEFAULT_SORT_FIELD = &quot;createdAt&quot;;
+
+    private final ExpenseClaimService expenseClaimService;
+
+    // ==================================================================
+    // GET /admin/claims — List all claims (with advanced filtering)
+    // ==================================================================
+
+    /**
+     * Returns a paginated list of all expense claims with advanced filtering.
+     *
+     * &lt;p&gt;Supports filtering by {@code status}, {@code expenseType},
+     * {@code minAmount}/{@code maxAmount}, {@code startDate}/{@code endDate},
+     * and text search via {@code search}. Pagination via
+     * {@code page}/{@code size}, sorting via {@code sortBy}/{@code sortOrder}.
+     * All filters use Spring Data JPA Specifications for efficient dynamic
+     * query construction.&lt;/p&gt;
+     *
+     * @param status      optional status filter (PENDING, APPROVED, REJECTED, REQUEST_FOR_REOPENING)
+     * @param expenseType optional expense category filter (TRAVEL, MEALS, SUPPLIES)
+     * @param search      optional text search across employee name, title, description
+     * @param minAmount   optional minimum claim amount
+     * @param maxAmount   optional maximum claim amount
+     * @param startDate   optional expense date range start (ISO format: yyyy-MM-dd)
+     * @param endDate     optional expense date range end (ISO format: yyyy-MM-dd)
+     * @param sortBy      sort field (default: createdAt). Allowed: createdAt, amount, expenseDate, title
+     * @param sortOrder   sort direction (default: desc). Allowed: asc, desc
+     * @param page        zero-based page index (default 0)
+     * @param size        page size (default 20, max 100)
+     * @return 200 OK with a page of claim DTOs
+     */
+    @GetMapping
+    public ResponseEntity&lt;Page&lt;ExpenseClaimResponseDTO&gt;&gt; listAllClaims(
+            @RequestParam(value = &quot;status&quot;, required = false) ClaimStatus status,
+            @RequestParam(value = &quot;expenseType&quot;, required = false) ExpenseCategory expenseType,
+            @RequestParam(value = &quot;search&quot;, required = false) String search,
+            @RequestParam(value = &quot;minAmount&quot;, required = false) BigDecimal minAmount,
+            @RequestParam(value = &quot;maxAmount&quot;, required = false) BigDecimal maxAmount,
+            @RequestParam(value = &quot;startDate&quot;, required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
+            @RequestParam(value = &quot;endDate&quot;, required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate,
+            @RequestParam(value = &quot;sortBy&quot;, defaultValue = DEFAULT_SORT_FIELD) String sortBy,
+            @RequestParam(value = &quot;sortOrder&quot;, defaultValue = &quot;desc&quot;) String sortOrder,
+            @RequestParam(value = &quot;page&quot;, defaultValue = DEFAULT_PAGE) int page,
+            @RequestParam(value = &quot;size&quot;, defaultValue = DEFAULT_SIZE) int size) {
+
+        // Clamp page size to prevent excessively large queries
+<span class="fc" id="L121">        int clampedSize = Math.min(Math.max(size, 1), MAX_PAGE_SIZE);</span>
+
+        // Whitelist sortable fields
+<span class="pc bpc" id="L124" title="1 of 2 branches missed.">        String safeSortField = ALLOWED_SORT_FIELDS.contains(sortBy) ? sortBy : DEFAULT_SORT_FIELD;</span>
+<span class="fc bfc" id="L125" title="All 2 branches covered.">        Sort.Direction direction = &quot;asc&quot;.equalsIgnoreCase(sortOrder)</span>
+<span class="fc" id="L126">                ? Sort.Direction.ASC</span>
+<span class="fc" id="L127">                : Sort.Direction.DESC;</span>
+
+<span class="fc" id="L129">        log.info(&quot;GET /admin/claims — status: {}, expenseType: {}, search: '{}', &quot;</span>
+                        + &quot;amount: [{}-{}], date: [{}-{}], sortBy: {}, sortOrder: {}, page: {}, size: {}&quot;,
+                status, expenseType, search, minAmount, maxAmount,
+<span class="fc" id="L132">                startDate, endDate, safeSortField, direction, page, clampedSize);</span>
+
+<span class="fc" id="L134">        Pageable pageable = PageRequest.of(</span>
+<span class="fc" id="L135">                Math.max(page, 0),</span>
+                clampedSize,
+<span class="fc" id="L137">                Sort.by(direction, safeSortField));</span>
+
+<span class="fc" id="L139">        Page&lt;ExpenseClaimResponseDTO&gt; claims = expenseClaimService.getAllClaimsFiltered(</span>
+                status, expenseType, minAmount, maxAmount, startDate, endDate, search, pageable);
+
+<span class="fc" id="L142">        return ResponseEntity.ok(claims);</span>
+    }
+
+    /** Allowed sort fields for the admin claims list. */
+<span class="fc" id="L146">    private static final java.util.Set&lt;String&gt; ALLOWED_SORT_FIELDS = java.util.Set.of(</span>
+            &quot;createdAt&quot;, &quot;amount&quot;, &quot;expenseDate&quot;, &quot;title&quot;, &quot;status&quot;, &quot;expenseType&quot;
+    );
+
+    // ==================================================================
+    // GET /admin/claims/stats — Dashboard aggregate stats
+    // ==================================================================
+
+    /**
+     * Returns aggregate dashboard statistics.
+     *
+     * &lt;p&gt;Provides total claim count, per-status counts (pending, approved,
+     * rejected), and the sum of all claim amounts. Used by the admin
+     * dashboard stats cards.&lt;/p&gt;
+     *
+     * @return 200 OK with dashboard stats DTO
+     */
+    @GetMapping(&quot;/stats&quot;)
+    public ResponseEntity&lt;DashboardStatsDTO&gt; getDashboardStats() {
+<span class="fc" id="L165">        log.info(&quot;GET /admin/claims/stats&quot;);</span>
+<span class="fc" id="L166">        DashboardStatsDTO stats = expenseClaimService.getDashboardStats();</span>
+<span class="fc" id="L167">        return ResponseEntity.ok(stats);</span>
+    }
+
+    // ==================================================================
+    // GET /admin/claims/weekly-stats — Weekly claim counts for chart
+    // ==================================================================
+
+    /**
+     * Returns claim counts bucketed by day of the week (Mon–Sun).
+     *
+     * &lt;p&gt;Used by the admin dashboard sparkline chart. The {@code weekOffset}
+     * parameter controls which week to query: 0 = current week,
+     * 1 = last week, etc.&lt;/p&gt;
+     *
+     * @param weekOffset how many weeks back from current (default 0)
+     * @return 200 OK with day-by-day claim counts
+     */
+    @GetMapping(&quot;/weekly-stats&quot;)
+    public ResponseEntity&lt;WeeklyClaimStatsDTO&gt; getWeeklyStats(
+            @RequestParam(value = &quot;weekOffset&quot;, defaultValue = &quot;0&quot;) int weekOffset) {
+
+<span class="fc" id="L188">        log.info(&quot;GET /admin/claims/weekly-stats — weekOffset: {}&quot;, weekOffset);</span>
+
+<span class="fc" id="L190">        WeeklyClaimStatsDTO stats = expenseClaimService.getWeeklyStats(Math.max(weekOffset, 0));</span>
+
+<span class="fc" id="L192">        return ResponseEntity.ok(stats);</span>
+    }
+
+    // ==================================================================
+    // GET /admin/claims/{claimId} — Get a single claim
+    // ==================================================================
+
+    /**
+     * Returns a single expense claim by its UUID.
+     *
+     * @param claimId the claim's primary key
+     * @return 200 OK with the claim DTO, or 404 if not found
+     */
+    @GetMapping(&quot;/{claimId}&quot;)
+    public ResponseEntity&lt;ExpenseClaimResponseDTO&gt; getClaimById(
+            @PathVariable UUID claimId) {
+
+<span class="fc" id="L209">        log.info(&quot;GET /admin/claims/{} &quot;, claimId);</span>
+
+<span class="fc" id="L211">        ExpenseClaimResponseDTO claim = expenseClaimService.getClaimById(claimId);</span>
+<span class="fc" id="L212">        return ResponseEntity.ok(claim);</span>
+    }
+
+    // ==================================================================
+    // PUT /admin/claims/{claimId} — Approve / Reject a claim
+    // ==================================================================
+
+    /**
+     * Reviews (approves, rejects, or requests reopening of) a PENDING expense claim.
+     *
+     * &lt;h4&gt;Request body ({@link ExpenseClaimReviewDTO})&lt;/h4&gt;
+     * &lt;ul&gt;
+     *   &lt;li&gt;{@code status} — APPROVED, REJECTED, or REQUEST_FOR_REOPENING (validated by {@code @ValidClaimReviewStatus})&lt;/li&gt;
+     *   &lt;li&gt;{@code adminComment} — optional comment (max 500 chars)&lt;/li&gt;
+     * &lt;/ul&gt;
+     *
+     * &lt;h4&gt;Business rules&lt;/h4&gt;
+     * &lt;ul&gt;
+     *   &lt;li&gt;Only PENDING or REQUEST_FOR_REOPENING claims can be reviewed&lt;/li&gt;
+     *   &lt;li&gt;Once reviewed to APPROVED/REJECTED, the status cannot be changed (idempotency guard)&lt;/li&gt;
+     *   &lt;li&gt;The reviewer must be an active user with the ADMIN role&lt;/li&gt;
+     * &lt;/ul&gt;
+     *
+     * @param claimId    the claim to review (from URL path)
+     * @param reviewDTO  the review decision and optional comment
+     * @return 200 OK with the updated claim DTO
+     */
+    @PutMapping(&quot;/{claimId}&quot;)
+    public ResponseEntity&lt;ExpenseClaimResponseDTO&gt; reviewClaim(
+            @PathVariable UUID claimId,
+            @Valid @RequestBody ExpenseClaimReviewDTO reviewDTO) {
+
+<span class="fc" id="L244">        UUID adminId = SecurityUtils.getAuthenticatedUserId();</span>
+
+<span class="fc" id="L246">        log.info(&quot;PUT /admin/claims/{} — adminId: {}, targetStatus: {}&quot;,</span>
+<span class="fc" id="L247">                claimId, adminId, reviewDTO.getStatus());</span>
+
+<span class="fc" id="L249">        ExpenseClaimResponseDTO updatedClaim =</span>
+<span class="fc" id="L250">                expenseClaimService.reviewClaim(claimId, reviewDTO, adminId);</span>
+
+<span class="fc" id="L252">        return ResponseEntity.ok(updatedClaim);</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.11.202310140853</span></div></body></html>

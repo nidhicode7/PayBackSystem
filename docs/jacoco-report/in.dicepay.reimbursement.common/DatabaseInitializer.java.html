@@ -1,0 +1,360 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>DatabaseInitializer.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">Employee Expense Reimbursement System</a> &gt; <a href="index.source.html" class="el_package">in.dicepay.reimbursement.common</a> &gt; <span class="el_source">DatabaseInitializer.java</span></div><h1>DatabaseInitializer.java</h1><pre class="source lang-java linenums">package in.dicepay.reimbursement.common;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.CommandLineRunner;
+import org.springframework.core.annotation.Order;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Component;
+
+import in.dicepay.reimbursement.config.AdminProperties;
+
+import java.util.UUID;
+
+/**
+ * Runs on application startup to ensure that the required PostgreSQL
+ * enum types, tables, indexes, constraints, and extensions exist.
+ *
+ * &lt;p&gt;This acts as an &lt;em&gt;idempotent&lt;/em&gt; initial migration — every DDL
+ * statement uses {@code IF NOT EXISTS} or equivalent guards so that it is
+ * safe to run on every boot.&lt;/p&gt;
+ *
+ * &lt;p&gt;JPA's {@code ddl-auto} is set to {@code validate} in production so
+ * that Hibernate verifies the schema but never mutates it. This class is
+ * the &lt;b&gt;single source of truth&lt;/b&gt; for schema creation.&lt;/p&gt;
+ */
+@Component
+@Order(1)
+public class DatabaseInitializer implements CommandLineRunner {
+
+<span class="fc" id="L31">    private static final Logger log = LoggerFactory.getLogger(DatabaseInitializer.class);</span>
+
+    private final JdbcTemplate jdbcTemplate;
+    private final PasswordEncoder passwordEncoder;
+    private final AdminProperties adminProperties;
+
+    public DatabaseInitializer(JdbcTemplate jdbcTemplate, PasswordEncoder passwordEncoder,
+<span class="fc" id="L38">                               AdminProperties adminProperties) {</span>
+<span class="fc" id="L39">        this.jdbcTemplate = jdbcTemplate;</span>
+<span class="fc" id="L40">        this.passwordEncoder = passwordEncoder;</span>
+<span class="fc" id="L41">        this.adminProperties = adminProperties;</span>
+<span class="fc" id="L42">    }</span>
+
+    @Override
+    public void run(String... args) {
+<span class="fc" id="L46">        log.info(&quot;Starting database schema initialisation …&quot;);</span>
+
+<span class="fc" id="L48">        createExtensions();</span>
+<span class="fc" id="L49">        createEnumTypes();</span>
+<span class="fc" id="L50">        createUsersTable();</span>
+<span class="fc" id="L51">        createExpenseClaimsTable();</span>
+<span class="fc" id="L52">        createConversationsTable();</span>
+<span class="fc" id="L53">        createMessagesTable();</span>
+<span class="fc" id="L54">        addForeignKeys();</span>
+<span class="fc" id="L55">        seedAdminUser();</span>
+
+<span class="fc" id="L57">        log.info(&quot;Database schema initialisation completed successfully.&quot;);</span>
+<span class="fc" id="L58">    }</span>
+
+    // ------------------------------------------------------------------
+    // Extensions
+    // ------------------------------------------------------------------
+
+    private void createExtensions() {
+<span class="fc" id="L65">        jdbcTemplate.execute(&quot;CREATE EXTENSION IF NOT EXISTS \&quot;uuid-ossp\&quot;&quot;);</span>
+<span class="fc" id="L66">        log.debug(&quot;Extension uuid-ossp ensured.&quot;);</span>
+<span class="fc" id="L67">    }</span>
+
+    // ------------------------------------------------------------------
+    // Enum types
+    // ------------------------------------------------------------------
+
+    private void createEnumTypes() {
+<span class="fc" id="L74">        createEnumIfNotExists(&quot;user_role&quot;, &quot;'EMPLOYEE', 'ADMIN'&quot;);</span>
+<span class="fc" id="L75">        createEnumIfNotExists(&quot;claim_status&quot;, &quot;'PENDING', 'APPROVED', 'REJECTED', 'REQUEST_FOR_REOPENING'&quot;);</span>
+<span class="fc" id="L76">        createEnumIfNotExists(&quot;expense_category&quot;, &quot;'TRAVEL', 'MEALS', 'SUPPLIES'&quot;);</span>
+<span class="fc" id="L77">    }</span>
+
+    private void createEnumIfNotExists(String typeName, String values) {
+<span class="fc" id="L80">        String ddl = &quot;DO $$ BEGIN CREATE TYPE public.&quot; + typeName</span>
+                + &quot; AS ENUM (&quot; + values + &quot;); &quot;
+                + &quot;EXCEPTION WHEN duplicate_object THEN NULL; END $$&quot;;
+<span class="fc" id="L83">        jdbcTemplate.execute(ddl);</span>
+<span class="fc" id="L84">        log.info(&quot;Enum type ensured: {}&quot;, typeName);</span>
+<span class="fc" id="L85">    }</span>
+
+    // ------------------------------------------------------------------
+    // Tables
+    // ------------------------------------------------------------------
+    /*
+    * @author Nidhishaa
+     */
+    private void createUsersTable() {
+<span class="fc" id="L94">        jdbcTemplate.execute(&quot;&quot;&quot;</span>
+                CREATE TABLE IF NOT EXISTS public.users (
+                    id            uuid          NOT NULL DEFAULT uuid_generate_v4(),
+                    name          varchar       NOT NULL,
+                    email         varchar       NOT NULL,
+                    password_hash text          NOT NULL,
+                    role          user_role     NOT NULL DEFAULT 'EMPLOYEE',
+                    created_at    timestamptz   NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (id),
+                    CONSTRAINT users_email_unique UNIQUE (email)
+                )
+                &quot;&quot;&quot;);
+
+<span class="fc" id="L107">        jdbcTemplate.execute(&quot;&quot;&quot;</span>
+                ALTER TABLE public.users
+                ALTER COLUMN created_at SET DEFAULT CURRENT_TIMESTAMP
+                &quot;&quot;&quot;);
+
+<span class="fc" id="L112">        jdbcTemplate.execute(&quot;&quot;&quot;</span>
+                CREATE INDEX IF NOT EXISTS users_idx_users_role
+                ON public.users (role)
+                &quot;&quot;&quot;);
+
+<span class="fc" id="L117">        log.info(&quot;Table 'users' ensured with indexes.&quot;);</span>
+<span class="fc" id="L118">    }</span>
+   
+    private void createExpenseClaimsTable() {
+<span class="fc" id="L121">        jdbcTemplate.execute(&quot;&quot;&quot;</span>
+                CREATE TABLE IF NOT EXISTS public.expense_claims (
+                    id            uuid              NOT NULL DEFAULT uuid_generate_v4(),
+                    user_id       uuid              NOT NULL,
+                    title         varchar(255)      NOT NULL,
+                    expense_type  expense_category  NOT NULL,
+                    amount        numeric(19, 2)    NOT NULL,
+                    description   text              NOT NULL,
+                    expense_date  date              NOT NULL,
+                    receipt_path  text,
+                    status        claim_status      NOT NULL DEFAULT 'PENDING',
+                    created_at    timestamptz       NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at    timestamptz,
+                    admin_comment text,
+                    reviewed_by   uuid,
+                    reviewed_at   timestamptz,
+                    blocked       boolean           NOT NULL DEFAULT false,
+                    version       bigint            NOT NULL DEFAULT 0,
+                    PRIMARY KEY (id),
+                    CHECK (amount &gt; 0),
+                    CHECK (
+                        (status IN ('PENDING') AND reviewed_by IS NULL AND reviewed_at IS NULL)
+                        OR
+                        (status IN ('APPROVED','REJECTED','REQUEST_FOR_REOPENING') AND reviewed_by IS NOT NULL AND reviewed_at IS NOT NULL)
+                    )
+                )
+                &quot;&quot;&quot;);
+
+<span class="fc" id="L149">        jdbcTemplate.execute(&quot;&quot;&quot;</span>
+                CREATE INDEX IF NOT EXISTS expense_claims_idx_expense_claims_created
+                ON public.expense_claims (created_at)
+                &quot;&quot;&quot;);
+<span class="fc" id="L153">        jdbcTemplate.execute(&quot;&quot;&quot;</span>
+                CREATE INDEX IF NOT EXISTS expense_claims_idx_expense_claims_amount
+                ON public.expense_claims (amount)
+                &quot;&quot;&quot;);
+<span class="fc" id="L157">        jdbcTemplate.execute(&quot;&quot;&quot;</span>
+                CREATE INDEX IF NOT EXISTS expense_claims_idx_expense_claims_expense_date
+                ON public.expense_claims (expense_date)
+                &quot;&quot;&quot;);
+<span class="fc" id="L161">        jdbcTemplate.execute(&quot;&quot;&quot;</span>
+                CREATE INDEX IF NOT EXISTS expense_claims_idx_expense_claims_expense_type
+                ON public.expense_claims (expense_type)
+                &quot;&quot;&quot;);
+<span class="fc" id="L165">        jdbcTemplate.execute(&quot;&quot;&quot;</span>
+                CREATE INDEX IF NOT EXISTS expense_claims_idx_expense_claims_user_created
+                ON public.expense_claims (user_id, created_at)
+                &quot;&quot;&quot;);
+<span class="fc" id="L169">        jdbcTemplate.execute(&quot;&quot;&quot;</span>
+                CREATE INDEX IF NOT EXISTS expense_claims_idx_expense_claims_reviewed_by
+                ON public.expense_claims (reviewed_by)
+                &quot;&quot;&quot;);
+<span class="fc" id="L173">        jdbcTemplate.execute(&quot;&quot;&quot;</span>
+                CREATE INDEX IF NOT EXISTS expense_claims_idx_expense_claims_status_created
+                ON public.expense_claims (status, created_at)
+                &quot;&quot;&quot;);
+<span class="fc" id="L177">        jdbcTemplate.execute(&quot;&quot;&quot;</span>
+                CREATE INDEX IF NOT EXISTS expense_claims_idx_expense_claims_status
+                ON public.expense_claims (status)
+                &quot;&quot;&quot;);
+<span class="fc" id="L181">        jdbcTemplate.execute(&quot;&quot;&quot;</span>
+                CREATE INDEX IF NOT EXISTS expense_claims_idx_expense_claims_user_id
+                ON public.expense_claims (user_id)
+                &quot;&quot;&quot;);
+
+<span class="fc" id="L186">        log.info(&quot;Table 'expense_claims' ensured with indexes.&quot;);</span>
+
+        // Add title, blocked, updated_at and version columns if they don't exist (for existing databases)
+<span class="fc" id="L189">        jdbcTemplate.execute(&quot;&quot;&quot;</span>
+                DO $$ BEGIN
+                    ALTER TABLE public.expense_claims ADD COLUMN IF NOT EXISTS title varchar(255) NOT NULL DEFAULT '';
+                    ALTER TABLE public.expense_claims ADD COLUMN IF NOT EXISTS blocked boolean NOT NULL DEFAULT false;
+                    ALTER TABLE public.expense_claims ADD COLUMN IF NOT EXISTS updated_at timestamptz;
+                    ALTER TABLE public.expense_claims ADD COLUMN IF NOT EXISTS version bigint NOT NULL DEFAULT 0;
+                EXCEPTION WHEN others THEN NULL;
+                END $$
+                &quot;&quot;&quot;);
+<span class="fc" id="L198">        log.info(&quot;Columns 'title', 'blocked', 'updated_at' and 'version' ensured on 'expense_claims'.&quot;);</span>
+
+        // Fix CHECK constraint for existing databases: REQUEST_FOR_REOPENING must
+        // allow reviewed_by/reviewed_at to be NOT NULL (the previous reviewer is preserved).
+<span class="fc" id="L202">        jdbcTemplate.execute(&quot;&quot;&quot;</span>
+                DO $$ BEGIN
+                    ALTER TABLE public.expense_claims DROP CONSTRAINT IF EXISTS expense_claims_check1;
+                    ALTER TABLE public.expense_claims DROP CONSTRAINT IF EXISTS expense_claims_check;
+                    ALTER TABLE public.expense_claims ADD CONSTRAINT expense_claims_status_review_check CHECK (
+                        (status IN ('PENDING') AND reviewed_by IS NULL AND reviewed_at IS NULL)
+                        OR
+                        (status IN ('APPROVED','REJECTED','REQUEST_FOR_REOPENING') AND reviewed_by IS NOT NULL AND reviewed_at IS NOT NULL)
+                    );
+                EXCEPTION WHEN duplicate_object THEN NULL;
+                END $$
+                &quot;&quot;&quot;);
+<span class="fc" id="L214">        log.info(&quot;CHECK constraint 'expense_claims_status_review_check' ensured.&quot;);</span>
+<span class="fc" id="L215">    }</span>
+
+    private void createConversationsTable() {
+<span class="fc" id="L218">        jdbcTemplate.execute(&quot;&quot;&quot;</span>
+                CREATE TABLE IF NOT EXISTS public.conversations (
+                    id            uuid          NOT NULL DEFAULT uuid_generate_v4(),
+                    claim_id      uuid,
+                    employee_id   uuid          NOT NULL,
+                    admin_id      uuid,
+                    created_at    timestamptz   NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (id)
+                )
+                &quot;&quot;&quot;);
+
+<span class="fc" id="L229">        jdbcTemplate.execute(&quot;&quot;&quot;</span>
+                CREATE INDEX IF NOT EXISTS conversations_idx_conversations_claim_id
+                ON public.conversations (claim_id)
+                &quot;&quot;&quot;);
+<span class="fc" id="L233">        jdbcTemplate.execute(&quot;&quot;&quot;</span>
+                CREATE INDEX IF NOT EXISTS conversations_idx_conversations_employee_id
+                ON public.conversations (employee_id)
+                &quot;&quot;&quot;);
+<span class="fc" id="L237">        jdbcTemplate.execute(&quot;&quot;&quot;</span>
+                CREATE INDEX IF NOT EXISTS conversations_idx_conversations_admin_id
+                ON public.conversations (admin_id)
+                &quot;&quot;&quot;);
+
+        // Ensure admin_id is nullable (fixes existing tables created with NOT NULL)
+<span class="fc" id="L243">        jdbcTemplate.execute(&quot;&quot;&quot;</span>
+                ALTER TABLE public.conversations ALTER COLUMN admin_id DROP NOT NULL
+                &quot;&quot;&quot;);
+
+<span class="fc" id="L247">        log.info(&quot;Table 'conversations' ensured with indexes.&quot;);</span>
+<span class="fc" id="L248">    }</span>
+
+    private void createMessagesTable() {
+<span class="fc" id="L251">        jdbcTemplate.execute(&quot;&quot;&quot;</span>
+                CREATE TABLE IF NOT EXISTS public.messages (
+                    id                uuid          NOT NULL DEFAULT uuid_generate_v4(),
+                    conversation_id   uuid          NOT NULL,
+                    sender_id         uuid          NOT NULL,
+                    message           text          NOT NULL,
+                    created_at        timestamptz   NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (id)
+                )
+                &quot;&quot;&quot;);
+
+<span class="fc" id="L262">        jdbcTemplate.execute(&quot;&quot;&quot;</span>
+                CREATE INDEX IF NOT EXISTS messages_idx_messages_conversation_id
+                ON public.messages (conversation_id)
+                &quot;&quot;&quot;);
+<span class="fc" id="L266">        jdbcTemplate.execute(&quot;&quot;&quot;</span>
+                CREATE INDEX IF NOT EXISTS messages_idx_messages_sender_id
+                ON public.messages (sender_id)
+                &quot;&quot;&quot;);
+
+<span class="fc" id="L271">        log.info(&quot;Table 'messages' ensured with indexes.&quot;);</span>
+<span class="fc" id="L272">    }</span>
+
+    // ------------------------------------------------------------------
+    // Foreign keys
+    // ------------------------------------------------------------------
+
+    private void addForeignKeys() {
+        // expense_claims foreign keys
+<span class="fc" id="L280">        addForeignKeyIfNotExists(</span>
+                &quot;expense_claims&quot;,
+                &quot;fk_expense_claims_user_id_users_id&quot;,
+                &quot;FOREIGN KEY (user_id) REFERENCES public.users (id)&quot;
+        );
+
+<span class="fc" id="L286">        addForeignKeyIfNotExists(</span>
+                &quot;expense_claims&quot;,
+                &quot;fk_expense_claims_reviewed_by_users_id&quot;,
+                &quot;FOREIGN KEY (reviewed_by) REFERENCES public.users (id)&quot;
+        );
+
+        // conversations foreign keys
+<span class="fc" id="L293">        addForeignKeyIfNotExists(</span>
+                &quot;conversations&quot;,
+                &quot;fk_conversations_claim_id_expense_claims_id&quot;,
+                &quot;FOREIGN KEY (claim_id) REFERENCES public.expense_claims (id)&quot;
+        );
+
+<span class="fc" id="L299">        addForeignKeyIfNotExists(</span>
+                &quot;conversations&quot;,
+                &quot;fk_conversations_employee_id_users_id&quot;,
+                &quot;FOREIGN KEY (employee_id) REFERENCES public.users (id)&quot;
+        );
+
+<span class="fc" id="L305">        addForeignKeyIfNotExists(</span>
+                &quot;conversations&quot;,
+                &quot;fk_conversations_admin_id_users_id&quot;,
+                &quot;FOREIGN KEY (admin_id) REFERENCES public.users (id)&quot;
+        );
+
+        // messages foreign keys
+<span class="fc" id="L312">        addForeignKeyIfNotExists(</span>
+                &quot;messages&quot;,
+                &quot;fk_messages_conversation_id_conversations_id&quot;,
+                &quot;FOREIGN KEY (conversation_id) REFERENCES public.conversations (id)&quot;
+        );
+
+<span class="fc" id="L318">        addForeignKeyIfNotExists(</span>
+                &quot;messages&quot;,
+                &quot;fk_messages_sender_id_users_id&quot;,
+                &quot;FOREIGN KEY (sender_id) REFERENCES public.users (id)&quot;
+        );
+
+<span class="fc" id="L324">        log.info(&quot;Foreign key constraints ensured.&quot;);</span>
+<span class="fc" id="L325">    }</span>
+
+    private void addForeignKeyIfNotExists(String table, String constraintName, String constraintDef) {
+<span class="fc" id="L328">        String ddl = &quot;DO $$ BEGIN &quot;</span>
+                + &quot;ALTER TABLE public.&quot; + table + &quot; ADD CONSTRAINT &quot; + constraintName + &quot; &quot; + constraintDef + &quot;; &quot;
+                + &quot;EXCEPTION WHEN duplicate_object THEN NULL; END $$&quot;;
+<span class="fc" id="L331">        jdbcTemplate.execute(ddl);</span>
+<span class="fc" id="L332">        log.info(&quot;Constraint ensured: {} on {}&quot;, constraintName, table);</span>
+<span class="fc" id="L333">    }</span>
+
+    // ------------------------------------------------------------------
+    // Admin user seeding
+    // ------------------------------------------------------------------
+
+    private void seedAdminUser() {
+<span class="fc" id="L340">        UUID adminId = UUID.nameUUIDFromBytes(adminProperties.getEmail().getBytes());</span>
+<span class="fc" id="L341">        Integer count = jdbcTemplate.queryForObject(</span>
+                &quot;SELECT COUNT(*) FROM public.users WHERE email = ?&quot;,
+<span class="fc" id="L343">                Integer.class, adminProperties.getEmail());</span>
+
+<span class="fc bfc" id="L345" title="All 4 branches covered.">        if (count != null &amp;&amp; count == 0) {</span>
+<span class="fc" id="L346">            String encodedPassword = passwordEncoder.encode(adminProperties.getPassword());</span>
+<span class="fc" id="L347">            jdbcTemplate.update(</span>
+                    &quot;INSERT INTO public.users (id, name, email, password_hash, role, created_at) VALUES (?, ?, ?, ?, 'ADMIN', CURRENT_TIMESTAMP)&quot;,
+<span class="fc" id="L349">                    adminId, adminProperties.getName(), adminProperties.getEmail(), encodedPassword);</span>
+<span class="fc" id="L350">            log.info(&quot;Admin user seeded: {} ({})&quot;, adminProperties.getName(), adminProperties.getEmail());</span>
+<span class="fc" id="L351">        } else {</span>
+            // Update the existing admin row to have the deterministic UUID
+<span class="fc" id="L353">            jdbcTemplate.update(</span>
+                    &quot;UPDATE public.users SET id = ?, name = ?, role = 'ADMIN', created_at = COALESCE(created_at, CURRENT_TIMESTAMP) WHERE email = ?&quot;,
+<span class="fc" id="L355">                    adminId, adminProperties.getName(), adminProperties.getEmail());</span>
+<span class="fc" id="L356">            log.info(&quot;Admin user already exists, ensured correct ID: {}&quot;, adminProperties.getEmail());</span>
+        }
+<span class="fc" id="L358">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.11.202310140853</span></div></body></html>

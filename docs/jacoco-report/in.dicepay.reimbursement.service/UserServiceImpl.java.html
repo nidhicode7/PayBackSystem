@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>UserServiceImpl.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">Employee Expense Reimbursement System</a> &gt; <a href="index.source.html" class="el_package">in.dicepay.reimbursement.service</a> &gt; <span class="el_source">UserServiceImpl.java</span></div><h1>UserServiceImpl.java</h1><pre class="source lang-java linenums">package in.dicepay.reimbursement.service;
+
+import in.dicepay.reimbursement.common.ResourceNotFoundException;
+import in.dicepay.reimbursement.config.AdminProperties;
+import in.dicepay.reimbursement.dto.UserResponseDTO;
+import in.dicepay.reimbursement.enums.UserRole;
+import in.dicepay.reimbursement.mapper.UserMapper;
+import in.dicepay.reimbursement.model.User;
+import in.dicepay.reimbursement.repository.UserRepository;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+
+import java.util.UUID;
+
+/**
+ * Implementation of {@link UserService} containing business logic for
+ * user-profile operations.
+ *
+ * &lt;h3&gt;Design notes&lt;/h3&gt;
+ * &lt;ul&gt;
+ *   &lt;li&gt;&lt;b&gt;Constructor injection&lt;/b&gt; — all dependencies are final and injected
+ *       via constructor for immutability and testability.&lt;/li&gt;
+ *   &lt;li&gt;&lt;b&gt;Mapper delegation&lt;/b&gt; — entity → DTO conversion is handled by
+ *       {@link UserMapper} rather than inline builder calls, keeping
+ *       mapping logic in one place.&lt;/li&gt;
+ *   &lt;li&gt;&lt;b&gt;Admin edge case&lt;/b&gt; — the hardcoded admin has no database row;
+ *       a synthetic {@link UserResponseDTO} is built from application
+ *       properties when the deterministic admin UUID is detected.&lt;/li&gt;
+ * &lt;/ul&gt;
+ */
+@Service
+<span class="fc" id="L32">@Slf4j</span>
+public class UserServiceImpl implements UserService {
+
+    private final UserRepository userRepository;
+    private final UserMapper userMapper;
+    private final AdminProperties adminProperties;
+
+    public UserServiceImpl(UserRepository userRepository, UserMapper userMapper,
+<span class="fc" id="L40">                           AdminProperties adminProperties) {</span>
+<span class="fc" id="L41">        this.userRepository = userRepository;</span>
+<span class="fc" id="L42">        this.userMapper = userMapper;</span>
+<span class="fc" id="L43">        this.adminProperties = adminProperties;</span>
+<span class="fc" id="L44">    }</span>
+
+    /**
+     * {@inheritDoc}
+     * @author Nidhishaa
+     */
+    @Override
+    public UserResponseDTO getCurrentUserProfile(UUID userId) {
+<span class="fc" id="L52">        log.info(&quot;Fetching profile for userId: {}&quot;, userId);</span>
+
+<span class="fc" id="L54">        UUID adminId = UUID.nameUUIDFromBytes(adminProperties.getEmail().getBytes());</span>
+
+<span class="fc bfc" id="L56" title="All 2 branches covered.">        if (userId.equals(adminId)) {</span>
+<span class="fc" id="L57">            log.debug(&quot;Returning hardcoded admin profile for userId: {}&quot;, userId);</span>
+<span class="fc" id="L58">            return buildAdminProfile(adminId);</span>
+        }
+
+<span class="fc" id="L61">        User user = userRepository.findById(userId)</span>
+<span class="fc" id="L62">                .orElseThrow(() -&gt; {</span>
+<span class="fc" id="L63">                    log.warn(&quot;Profile fetch failed — user not found: {}&quot;, userId);</span>
+<span class="fc" id="L64">                    return new ResourceNotFoundException(&quot;User&quot;, userId);</span>
+                });
+
+<span class="fc" id="L67">        log.info(&quot;Profile fetched successfully for user: {}&quot;, user.getEmail());</span>
+<span class="fc" id="L68">        return userMapper.toResponseDTO(user);</span>
+    }
+
+    // ------------------------------------------------------------------
+    // Private helpers
+    // ------------------------------------------------------------------
+
+    /**
+     * Builds a synthetic profile for the hardcoded admin who has no DB row.
+     */
+    private UserResponseDTO buildAdminProfile(UUID adminId) {
+<span class="fc" id="L79">        return UserResponseDTO.builder()</span>
+<span class="fc" id="L80">                .id(adminId)</span>
+<span class="fc" id="L81">                .name(adminProperties.getName())</span>
+<span class="fc" id="L82">                .email(adminProperties.getEmail())</span>
+<span class="fc" id="L83">                .role(UserRole.ADMIN)</span>
+<span class="fc" id="L84">                .build();</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.11.202310140853</span></div></body></html>

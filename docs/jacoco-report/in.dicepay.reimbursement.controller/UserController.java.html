@@ -1,0 +1,197 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>UserController.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">Employee Expense Reimbursement System</a> &gt; <a href="index.source.html" class="el_package">in.dicepay.reimbursement.controller</a> &gt; <span class="el_source">UserController.java</span></div><h1>UserController.java</h1><pre class="source lang-java linenums">package in.dicepay.reimbursement.controller;
+
+import java.net.MalformedURLException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.List;
+import java.util.Objects;
+import java.util.UUID;
+
+import org.springframework.core.io.Resource;
+import org.springframework.core.io.UrlResource;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RestController;
+
+import in.dicepay.reimbursement.common.ResourceNotFoundException;
+import in.dicepay.reimbursement.config.AppProperties;
+import in.dicepay.reimbursement.dto.MessageResponseDTO;
+import in.dicepay.reimbursement.dto.SendMessageRequestDTO;
+import in.dicepay.reimbursement.util.MediaTypeUtils;
+import in.dicepay.reimbursement.dto.UserResponseDTO;
+import in.dicepay.reimbursement.security.SecurityUtils;
+import in.dicepay.reimbursement.service.ConversationService;
+import in.dicepay.reimbursement.service.UserService;
+import jakarta.validation.Valid;
+import lombok.extern.slf4j.Slf4j;
+
+/**
+ * Unified REST controller for authenticated-user operations that do not
+ * belong exclusively to the admin or employee claim flows.
+ *
+ * &lt;h3&gt;Endpoints&lt;/h3&gt;
+ * &lt;ul&gt;
+ *   &lt;li&gt;{@code GET  /users/me}                           — Current user profile&lt;/li&gt;
+ *   &lt;li&gt;{@code POST /conversations/messages}             — Send a message (auto-creates conversation)&lt;/li&gt;
+ *   &lt;li&gt;{@code GET  /receipts/{employeeId}/{fileName}}   — Serve a receipt file&lt;/li&gt;
+ * &lt;/ul&gt;
+ *
+ * &lt;h3&gt;Design&lt;/h3&gt;
+ * &lt;ul&gt;
+ *   &lt;li&gt;&lt;b&gt;Thin controller&lt;/b&gt; — delegates entirely to service layer;
+ *       no business logic here.&lt;/li&gt;
+ *   &lt;li&gt;&lt;b&gt;Constructor injection&lt;/b&gt; — all dependencies are final.&lt;/li&gt;
+ *   &lt;li&gt;&lt;b&gt;Structured logging&lt;/b&gt; — logs incoming requests for observability.&lt;/li&gt;
+ *   &lt;li&gt;&lt;b&gt;Validation at the boundary&lt;/b&gt; — {@code @Valid} / {@code @Validated}
+ *       triggers Bean Validation on request bodies.&lt;/li&gt;
+ * &lt;/ul&gt;
+ *
+ * &lt;h3&gt;Security&lt;/h3&gt;
+ * &lt;p&gt;All endpoints require authentication (any role) — enforced by
+ * {@code anyRequest().authenticated()} in the security config.&lt;/p&gt;
+ */
+<span class="fc" id="L61">@Slf4j</span>
+@Validated
+@RestController
+public class UserController {
+
+    private final UserService userService;
+    private final ConversationService conversationService;
+    private final Path receiptStorageDir;
+
+    public UserController(
+            UserService userService,
+            ConversationService conversationService,
+<span class="fc" id="L73">            AppProperties appProperties) {</span>
+<span class="fc" id="L74">        this.userService = userService;</span>
+<span class="fc" id="L75">        this.conversationService = conversationService;</span>
+<span class="fc" id="L76">        this.receiptStorageDir = Paths.get(appProperties.getReceipt().getStorageDir()).toAbsolutePath().normalize();</span>
+<span class="fc" id="L77">    }</span>
+
+    // ==================================================================
+    // GET /users/me — Current user profile
+    // ==================================================================
+
+    /**
+     * Returns the authenticated user's profile (name, email, role).
+     *
+     * &lt;p&gt;Uses the JWT subject (userId) to look up the user via
+     * {@link UserService#getCurrentUserProfile(UUID)}.&lt;/p&gt;
+     * @author Nidhishaa
+     */
+    @GetMapping(&quot;/users/me&quot;)
+    public ResponseEntity&lt;UserResponseDTO&gt; getCurrentUser() {
+<span class="fc" id="L92">        UUID userId = SecurityUtils.getCurrentUserId();</span>
+<span class="fc" id="L93">        log.info(&quot;GET /users/me — userId=[{}]&quot;, userId);</span>
+
+<span class="fc" id="L95">        UserResponseDTO profile = userService.getCurrentUserProfile(userId);</span>
+<span class="fc" id="L96">        return ResponseEntity.ok(profile);</span>
+    }
+
+    // ==================================================================
+    // POST /conversations/messages — Send a new message
+    // ==================================================================
+
+    /**
+     * Sends a new message to a recipient. If no conversation exists between
+     * the sender and recipient (optionally scoped to a claim), one is
+     * created automatically.
+     *
+     * @param request the message payload
+     * @return the persisted message with HTTP 201 Created
+     */
+    @PostMapping(&quot;/conversations/messages&quot;)
+    public ResponseEntity&lt;MessageResponseDTO&gt; sendMessage(
+            @Valid @RequestBody SendMessageRequestDTO request) {
+
+<span class="fc" id="L115">        UUID senderId = SecurityUtils.getAuthenticatedUserId();</span>
+<span class="fc" id="L116">        log.info(&quot;POST /conversations/messages — sender=[{}], recipient=[{}], claimId=[{}]&quot;,</span>
+<span class="fc" id="L117">                senderId, request.getRecipientId(), request.getClaimId());</span>
+
+<span class="fc" id="L119">        MessageResponseDTO response = conversationService.sendMessage(senderId, request);</span>
+<span class="fc" id="L120">        return ResponseEntity.status(HttpStatus.CREATED).body(response);</span>
+    }
+
+    // ==================================================================
+    // GET /conversations/claims/{claimId}/messages — Fetch messages
+    // ==================================================================
+
+    /**
+     * Returns all messages for the conversation scoped to a specific claim,
+     * ordered chronologically (oldest first).
+     *
+     * @param claimId the expense-claim UUID
+     * @return the list of messages (empty list if no conversation exists yet)
+     */
+    @GetMapping(&quot;/conversations/claims/{claimId}/messages&quot;)
+    public ResponseEntity&lt;List&lt;MessageResponseDTO&gt;&gt; getMessagesByClaimId(
+            @PathVariable UUID claimId) {
+
+<span class="fc" id="L138">        log.info(&quot;GET /conversations/claims/{}/messages&quot;, claimId);</span>
+<span class="fc" id="L139">        List&lt;MessageResponseDTO&gt; messages = conversationService.getMessagesByClaimId(claimId);</span>
+<span class="fc" id="L140">        return ResponseEntity.ok(messages);</span>
+    }
+
+    // ==================================================================
+    // GET /receipts/{employeeId}/{fileName} — Serve receipt file
+    // ==================================================================
+
+    /**
+     * Serves a receipt file from the storage directory.
+     *
+     * &lt;p&gt;The path after {@code /receipts/} is resolved relative to the
+     * configured storage base directory. A path-traversal check prevents
+     * access to files outside the storage directory.&lt;/p&gt;
+     *
+     * @param employeeId the employee subfolder UUID
+     * @param fileName   the receipt file name
+     * @return the file as a streaming response with correct Content-Type
+     */
+    @GetMapping(&quot;/receipts/{employeeId}/{fileName:.+}&quot;)
+    public ResponseEntity&lt;Resource&gt; serveReceipt(
+            @PathVariable String employeeId,
+            @PathVariable String fileName) {
+
+<span class="fc" id="L163">        log.info(&quot;GET /receipts/{}/{}&quot;, employeeId, fileName);</span>
+
+        try {
+<span class="fc" id="L166">            Path filePath = receiptStorageDir</span>
+<span class="fc" id="L167">                    .resolve(employeeId)</span>
+<span class="fc" id="L168">                    .resolve(fileName)</span>
+<span class="fc" id="L169">                    .normalize();</span>
+
+            // Prevent path traversal attacks
+<span class="fc bfc" id="L172" title="All 2 branches covered.">            if (!filePath.startsWith(receiptStorageDir)) {</span>
+<span class="fc" id="L173">                log.warn(&quot;Path traversal attempt: {}&quot;, filePath);</span>
+<span class="fc" id="L174">                throw new ResourceNotFoundException(&quot;Receipt&quot;, fileName);</span>
+            }
+
+<span class="pc bpc" id="L177" title="1 of 4 branches missed.">            if (!Files.exists(filePath) || !Files.isRegularFile(filePath)) {</span>
+<span class="fc" id="L178">                log.warn(&quot;Receipt file not found: {}&quot;, filePath);</span>
+<span class="fc" id="L179">                throw new ResourceNotFoundException(&quot;Receipt&quot;, fileName);</span>
+            }
+
+<span class="fc" id="L182">            Resource resource = new UrlResource(Objects.requireNonNull(filePath.toUri(), &quot;File URI must not be null&quot;));</span>
+<span class="fc" id="L183">            MediaType mediaType = Objects.requireNonNull(</span>
+<span class="fc" id="L184">                    MediaTypeUtils.resolveMediaType(fileName), &quot;Media type must not be null&quot;);</span>
+
+<span class="fc" id="L186">            return ResponseEntity.ok()</span>
+<span class="fc" id="L187">                    .contentType(mediaType)</span>
+<span class="fc" id="L188">                    .header(HttpHeaders.CACHE_CONTROL, &quot;max-age=86400, immutable&quot;)</span>
+<span class="fc" id="L189">                    .body(resource);</span>
+
+<span class="nc" id="L191">        } catch (MalformedURLException e) {</span>
+<span class="nc" id="L192">            log.error(&quot;Malformed receipt file path for {}/{}&quot;, employeeId, fileName, e);</span>
+<span class="nc" id="L193">            throw new ResourceNotFoundException(&quot;Receipt&quot;, fileName);</span>
+        }
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.11.202310140853</span></div></body></html>
